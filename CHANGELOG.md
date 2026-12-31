@@ -1,6 +1,13 @@
 # Changements
 
-## Non publié
+## 1.0.1
+- Arrivée choisie alors que le départ n'est pas valable : gardée quand le départ change, si elle est à 10 km au plus du nouveau. Sinon la mieux classée la remplace, et la page le dit.
+- Lien ancien : la page met en cause ses prix dès l'ouverture et pendant une panne, sans accuser la station.
+- Départ proposé à côté : distance à vol d'oiseau donnée. Textes plus justes sans arrivée choisie ou sans départ possible.
+- Changement de carburant : l'arrivée choisie, ou venue d'un lien, reste si elle a un prix valable pour ce carburant. Sinon la page le dit.
+- Requête coupée sans réponse, comme au passage du wifi à la 4G : un seul nouvel essai après une seconde, puis « Réessayer ».
+
+## 1.0.0
 - Import des deux flux officiels, calcul du détour, classement par solde et API.
 - Interface en français et en anglais : route du seuil, choix des stations, lien partageable, méthode, export CSV.
 - Lien partagé : dates de déclaration, avertissements et fermetures conservés ; prix actuels signalés s'ils diffèrent.

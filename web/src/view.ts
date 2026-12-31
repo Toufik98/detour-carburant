@@ -79,12 +79,14 @@ function findObstacle(shown: Model["current"], current: Model["current"], { fuel
   for (const side of ["from", "to"] as const) {
     const station = current[side] ?? shown[side];
     const why = station && invalid(station, fuel, now);
-    if (why === "too_old") return { side, text: station!.fuels[fuel].updated_at ? t.tooOld : t.undated };
-    if (why) return { side, text: lower(reason(why, station!, fuel, lang)) };
+    // Tant que le prix actuel est inconnu, un prix de lien trop ancien met en cause le lien, pas la station : voir plus bas.
+    const unsure = why === "too_old" && fixed?.by === "link" && !current[side];
+    if (why === "too_old" && !unsure) return { side, text: station!.fuels[fuel].updated_at ? t.tooOld : t.undated };
+    if (why && !unsure) return { side, text: lower(reason(why, station!, fuel, lang)) };
     // Un lien garde ses prix, mais une station sortie du fichier peut être fermée.
     if (live && fixed?.by === "link" && !current[side]) return { side, text: t.missing };
   }
-  // Les deux stations ont un prix actuel valable : seuls ceux du lien ont vieilli.
+  // Aucune station n'est en cause : seuls les prix du lien ont vieilli.
   const old = [shown.from, shown.to].filter((station) => station && invalid(station, fuel, now));
   if (old.length) return { side: "link", text: old.some((station) => station!.fuels[fuel].updated_at) ? t.oldLink : t.undatedLink };
   return null;
@@ -218,7 +220,7 @@ function totem(m: Model, side: Side): string {
       + notes(m, side, station).map((note) => `<p class="note">${note}</p>`).join("");
   }
   return `<div class="totem totem-${side}"><p class="role">${role(m, side)}</p>`
-    + `<p class="price">${value === null ? `<span class="visually-hidden">${t.unavailable}</span><span aria-hidden="true">-,--<sup>-</sup></span>` : digits(value, lang)}</p>`
+    + `<p class="price">${value === null ? `<span class="visually-hidden">${side === "to" && !id && !fixed ? t.noStation : t.unavailable}</span><span aria-hidden="true">-,--<sup>-</sup></span>` : digits(value, lang)}</p>`
     + `<p class="fuel">${fuelLabel(fuel)} ${fuel}</p>${place}</div>`;
 }
 export const totems = (m: Model): string => totem(m, "from") + totem(m, "to");
@@ -258,10 +260,15 @@ function caution(source: Source, m: Model): string {
   if (source.phase !== "error" || m.state.fixed?.by !== "link") return "";
   return t.noCurrent + (m.result ? ` ${t.fromLink}` : "");
 }
+/** Arrivée choisie sans départ valable : elle sera gardée quand le départ changera. */
+function heading({ state, obstacle, current }: Model): string {
+  if (obstacle?.side !== "from" || !current.to || invalid(current.to, state.fuel, state.now)) return "";
+  return TEXT[state.lang].heading(`${current.to.address}, ${current.to.city}`);
+}
 export function cautionNote(source: Source, m: Model): string {
-  const { lang } = m.state;
-  if (m.obstacle?.side === "link") return `<p class="caution">${button("current", TEXT[lang].useCurrent)}</p>`;
-  const text = caution(source, m);
+  const { lang, live } = m.state;
+  if (m.obstacle?.side === "link" && live) return `<p class="caution">${button("current", TEXT[lang].useCurrent)}</p>`;
+  const text = [escape(heading(m)), caution(source, m)].filter(Boolean).join(" ");
   return text && `<p class="caution">${text}</p>`;
 }
 const button = (action: string, label: string) => `<button type="button" class="link" data-action="${action}">${label}</button>`;
@@ -339,7 +346,7 @@ export function spoken(m: Model): string {
 /** Annonce après une saisie ou un choix : la phrase, puis l'âge de chaque prix et ce qui le rend douteux. */
 export function announced(source: Source, m: Model): string {
   const { lang, fuel, now } = m.state;
-  const warning = [caution(source, m)].filter(Boolean);
+  const warning = [heading(m), caution(source, m)].filter(Boolean);
   if (m.obstacle) return sentences(sign(m), ...warning);
   const ages = (["from", "to"] as const).flatMap((side) => {
     const station = m[side];
@@ -430,6 +437,7 @@ export function listHead(m: Model): string {
   if (!stations.length) return empty(t.noList);
   if (m.current.from?.lat === null) return empty(t.noOriginPosition);
   if (m.near) return empty(m.near.length ? t.aroundWhy : t.noAround);
+  if (!m.state.from) return empty(t.noneAround);
   if (livePrice(m.current.from, fuel) === null) return empty(t.noOrigin);
   return (fixed ? `<p class="count">${t.currentPrices}</p>` : "") + (m.rows.length ? m.best ? "" : empty(t.noneWorth) : empty(t.noNeighbour));
 }
