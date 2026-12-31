@@ -222,6 +222,17 @@
    "solde": -1.2,
    "seuil_km": null,
    "verdict": "perte"
+  },
+  {
+   "litres": 5,
+   "ecart_eur_litre": 0.06,
+   "km_supplementaires": 3,
+   "euros_par_km": 0.1,
+   "economie_brute": 0.3,
+   "cout_detour": 0.3,
+   "solde": 0.0,
+   "seuil_km": 3.0,
+   "verdict": "équilibre"
   }
  ]
 }

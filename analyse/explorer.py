@@ -269,7 +269,7 @@ def analyser(c, ref, publie_utc):
 def detour(litres, ecart, km, cout):
     brut, trajet = litres * ecart, km * cout
     return {"litres": litres, "ecart_eur_litre": ecart, "km_supplementaires": km, "euros_par_km": cout, "economie_brute": round(brut, 2),
-            "cout_detour": round(trajet, 2), "solde": round(brut - trajet, 2), "seuil_km": round(max(brut, 0) / cout, 2) if cout else None,
+            "cout_detour": round(trajet, 2), "solde": round(brut - trajet, 2) or abs(round(brut - trajet, 2)), "seuil_km": round(max(brut, 0) / cout, 2) if cout else None,
             "verdict": "équilibre" if abs(brut - trajet) < 1e-9 else "gain" if brut > trajet else "perte"}
 
 
@@ -311,7 +311,8 @@ def ecrire_reference(xml, ref, publie_utc, tmp):
         "constat_1_sur_echantillon": lignes(CONSTAT_1.format(ref=ref, distance=DISTANCE, litres=40, cout="0.20")),
         "distances": lignes(V),
         "calcul_detour": [detour(40, 0.05, 12, 0.20), detour(40, 0.05, 10, 0.20), detour(40, 0.05, 12, 0), detour(40, 0, 12, 0.20), detour(40, 0, 0, 0.20), detour(40, -0.03, 5, 0.20),
-                          detour(40, 0, 12, 0), detour(40, -0.03, 5, 0)],
+                          detour(40, 0, 12, 0), detour(40, -0.03, 5, 0),
+                          detour(5, 0.06, 3, 0.10)],  # équilibre exact : en flottants, 3 x 0,10 dépasse 0,30
     }
     (REF / "attendus.json").write_text(json.dumps(A, ensure_ascii=False, indent=1, default=float) + "\n", encoding="utf-8")
 

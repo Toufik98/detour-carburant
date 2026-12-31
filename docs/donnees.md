@@ -188,7 +188,7 @@ from i_prix group by carburant order by prix desc
 - Solde = litres x écart de prix - kilomètres x coût au kilomètre, sur les valeurs non arrondies.
 - Seuil, dans cet ordre : coût nul, pas de seuil (`null`), quel que soit l'écart ; écart nul ou négatif, 0 km ; sinon litres x écart / coût.
 - `null` ne veut pas dire « gagnant ». Avec un coût nul et une station plus chère, l'utilisateur perd de l'argent : le verdict vient du solde.
-- Les huit cas de `calcul_detour`, dans `analyse/reference/attendus.json`, couvrent ces situations.
+- Les neuf cas de `calcul_detour`, dans `analyse/reference/attendus.json`, couvrent ces situations. Le dernier est un équilibre exact (5 litres, 0,06 € d'écart, 3 km, 0,10 €/km) : en flottants, 3 x 0,10 vaut 0,30000000000000004, et une comparaison stricte répondrait « perte ».
 
 ## Biais et limites
 
