@@ -1,0 +1,906 @@
+/** Parcours d'acceptation, sur le serveur de test.sh et l'extrait de référence.
+ * L'horloge du navigateur est fixée au 31 décembre 2026, 11:40:36 à Paris ; son fuseau est New York (D11).
+ * Les stations dont l'état dépend de l'heure de l'import viennent des cas de référence, par interception. */
+import { readFileSync } from "node:fs";
+import { expect, type Page, test } from "@playwright/test";
+import { FINDINGS } from "../pages.ts";
+import type { Station } from "../src/detour.ts";
+
+const cases = JSON.parse(readFileSync(new URL("../reference/detour_cases.json", import.meta.url), "utf8")) as { now: string; stations: Station[] };
+const LINK = "#f=26000013&t=26000014&c=Gazole&l=40&k=0.20&km=12&p=1898-1859&d=2026-12-31T11:40&u=2026-12-31T08:59:36Z~2026-12-30T23:01:00Z";
+const from = (id: string, to: string, more = "") => `#f=${id}&t=${to}&c=Gazole&l=40&k=0.20${more}`;
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date(cases.now));
+  page.on("pageerror", (error) => { throw error; });
+});
+const ready = (page: Page) => expect(page.locator("#reponse")).toHaveAttribute("data-phase", "ready");
+async function open(page: Page, path = ""): Promise<void> {
+  await page.goto(path || "./");
+  await ready(page);
+}
+/** Remplace les fichiers d'un département par des stations des cas de référence. */
+async function serve(page: Page, code: string, change: (s: Station) => Station = (s) => s): Promise<void> {
+  const stations = cases.stations.filter((s) => s.postcode.startsWith(code)).map(change);
+  await page.route(`**/api/v1/departments/${code}/stations`, (route) => route.fulfill({ json: { department: code, file_time: cases.now, stations } }));
+  await page.route("**/api/v1/places", (route) => route.fulfill({
+    json: stations.map((s) => ({ postcode: s.postcode, city: s.city, department: code, stations: 1 })),
+  }));
+}
+async function choose(page: Page, search: string): Promise<void> {
+  await page.getByLabel("Commune ou code postal").fill(search);
+  await page.locator("#resultats button").first().click();
+  // Le verdict s'il y en a un, sinon le choix d'une station.
+  await expect(page.locator("#verdict:focus, #depart:focus")).toHaveCount(1);
+}
+const row = (page: Page, position: number) => page.locator("#liste .way").nth(position - 1);
+const verdict = (page: Page) => page.locator("#verdict");
+
+test("D1 et D11, état initial", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".totem-from")).toContainText("362 rue Faventines");
+  await expect(page.locator(".totem-from")).toContainText("Déclaré le 31 déc. à 09:59");
+  await expect(page.locator(".totem-to")).toContainText("162 AVENUE DE PROVENCE");
+  await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
+  await expect(page.locator("#calcul")).toContainText(/Économie 1,56\s€/);
+  await expect(page.locator("#calcul")).toContainText(/Au mieux 0,38\s€/);
+  await expect(page.locator("#curseur")).toHaveValue("5.9");
+  await expect(page.locator("#note-km")).toHaveText("Minimum : aller-retour à vol d'oiseau. La route est au moins aussi longue.");
+  await expect(row(page, 1).locator(".tag")).toHaveText("La moins chère");
+  await expect(page.locator(".tag")).toHaveCount(1);
+});
+
+for (const lang of ["", "en/"]) {
+  test(`D1, sans JavaScript et sans défilement ${lang}`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 360, height: 640 } });
+    const page = await context.newPage();
+    await page.goto(baseURL + lang);
+    await expect(verdict(page)).toHaveText(lang ? "Worth it under 7.8 km of detour" : "Rentable sous 7,8 km de détour");
+    for (const part of [".totem-from .price", ".totem-to .price", "#verdict", "#calcul .total"]) await expect(page.locator(part)).toBeInViewport({ ratio: 1 });
+    await context.close();
+  });
+}
+
+test("D2, calcul à la main quand l'API est arrêtée, puis reprise", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goto("./");
+  await expect(page.locator("#etat")).toContainText("Prix indisponibles. Vous pouvez saisir deux prix à la main.");
+  await expect(page.locator("#etat")).toContainText("Exemple aux prix du 31 décembre 2026 à 11:40");
+  await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
+  await page.getByLabel("Prix au départ").fill("1,90");
+  await expect(verdict(page)).toHaveText("Saisissez deux prix pour voir le seuil.");
+  await page.getByLabel("Prix à destination").fill("1.85");
+  await expect(verdict(page)).toHaveText("Rentable sous 10,0 km de détour");
+  const km = page.getByLabel("Kilomètres en plus, aller-retour");
+  const cost = page.getByLabel("Coût au kilomètre");
+  await km.fill("12");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,40 €");
+  await km.fill("10");
+  await expect(verdict(page)).toHaveText("À l'équilibre");
+  await cost.fill("0");
+  await expect(verdict(page)).toHaveText("Pas de seuil : vous avez supposé un trajet gratuit");
+  await page.getByLabel("Prix à destination").fill("1,93");
+  await expect(verdict(page)).toHaveText("Pas moins cher : aucun détour ne rapporte");
+  await expect(page.locator("body")).not.toContainText(/infini|NaN/i);
+  await page.unroute("**/api/**");
+  await page.getByRole("button", { name: "Réessayer" }).click();
+  await ready(page);
+  await expect(page.locator("#manuel")).toBeHidden();
+  await expect(page.locator(".totem-from")).toContainText("362 rue Faventines");
+});
+
+test("D3 et D18, perte certaine et aucune rentable", async ({ page }) => {
+  await open(page, from("26000016", "26600014"));
+  await expect(verdict(page)).toHaveText("Un aller-retour exprès ne peut pas rapporter");
+  await expect(page.locator("#calcul")).toContainText(/0,40\s€/);
+  await expect(page.locator("#route .stone-km")).toHaveText("2,0");
+  await expect(page.locator("#route .straight-text")).toContainText("16,4");
+  await expect(page.locator("#encart")).toHaveText("Aucune station proche ne rembourse un aller-retour exprès.");
+  await expect(row(page, 1)).toContainText(/−2,88\s€ au mieux/);
+});
+
+test("D4, départ sur autoroute", async ({ page }) => {
+  await open(page, from("26800007", "26800005"));
+  await expect(verdict(page)).toHaveText("Rentable sous 54,2 km de détour");
+  await expect(page.locator("#calcul")).toContainText(/Économie 10,84\s€/);
+  await expect(page.locator("#calcul")).toContainText("Sortie, péage et temps non comptés");
+  await expect(row(page, 1)).toContainText("Les Basseaux");
+  await expect(row(page, 3)).toContainText("162 AVENUE DE PROVENCE");
+  await expect(page.locator("#liste .way", { hasText: /AUTOROUTE|A7/ })).toHaveCount(0);
+});
+
+test("D5, prix anciens", async ({ page }) => {
+  await open(page, from("26000007", "26000005"));
+  await expect(page.locator(".totem-to")).toContainText("Prix déclaré il y a 7 jours. Vérifiez avant de partir.");
+  await page.locator("#suite summary").click();
+  await expect(page.locator("#liste .way", { hasText: "114 Avenue de la Libération" })).toHaveCount(1);
+  await open(page, from("26300005", "26300012"));
+  await expect(page.locator("#liste .way", { hasText: "1, Av Dauphiné-Provence" })).toHaveCount(0);
+  await expect(page.locator(".apart li", { hasText: "1, Av Dauphiné-Provence" })).toContainText("Prix trop ancien, non classé");
+});
+
+test("D6, prix hors norme", async ({ page }) => {
+  await serve(page, "26", (s) => s.id === "26000014" ? { ...s, fuels: { ...s.fuels, Gazole: { ...s.fuels.Gazole, price: 0.9, outlier: true } } } : s);
+  await open(page);
+  await expect(page.locator(".totem-to")).toContainText("BOULEVARD GUSTAVE ANDRE");
+  await expect(page.locator(".apart li", { hasText: "162 AVENUE DE PROVENCE" })).toHaveText(/0,900\s€ du 31 déc\. Prix inhabituel, non classé/);
+  await serve(page, "75");
+  // Son prix a aussi plus de 30 jours : le site ne la propose pas, le visiteur peut la choisir.
+  await choose(page, "Paris");
+  await expect(verdict(page)).toHaveText("Aucun départ au prix valable à 10 km");
+  await page.locator("#depart").selectOption("75007003");
+  await expect(page.locator(".totem-from")).toContainText("Prix inhabituel, non classé");
+  await expect(page.locator(".totem-from .price")).toContainText("2,900");
+});
+
+for (const [code, city, until] of [["11", "Narbonne", "1er janvier 2027"], ["18", "Blet", "4 janvier 2027"], ["33", "Cadillac", ""]] as const) {
+  test(`D7, fermeture à ${city}`, async ({ page }) => {
+    await serve(page, code);
+    await open(page);
+    await choose(page, city);
+    await expect(page.locator("#liste .way")).toHaveCount(0);
+    await expect(page.locator(".apart li")).toContainText(`Fermeture annoncée${until && ` jusqu'au ${until}`}`);
+    await expect(verdict(page)).toHaveText("Aucun départ au prix valable à 10 km");
+  });
+}
+
+test("D8, fermeture finie", async ({ page }) => {
+  await open(page);
+  await choose(page, "06670");
+  await expect(page.locator(".totem-from")).toContainText("1,938");
+  await expect(page.locator(".totem-from")).not.toContainText("Fermeture");
+  await expect(verdict(page)).toHaveText("Aucune station moins chère à 10 km, à vol d'oiseau.");
+});
+
+test("D9, ruptures", async ({ page }) => {
+  await serve(page, "10");
+  await open(page);
+  await choose(page, "Lusigny");
+  await page.getByRole("radio", { name: "SP95" }).check();
+  await expect(page.locator(".apart li")).toContainText("Rupture signalée le 31 décembre");
+  await page.getByRole("radio", { name: "GPLc" }).check();
+  await expect(page.locator("#depart option", { hasText: "Carburant non vendu ici" })).toHaveCount(1);
+  await page.unrouteAll();
+  await page.goto("./");
+  await expect(page.locator(".apart li", { hasText: "Quartier les Rollands" })).not.toContainText("Rupture");
+});
+
+test("D13, mise à jour en retard", async ({ page }) => {
+  await page.route("**/api/v1/meta", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), stale: true } });
+  });
+  await open(page);
+  await expect(page.locator("#etat strong")).toHaveText("Prix du 31 décembre 2026 à 11:40, heure de Paris. Mise à jour en retard.");
+  await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
+});
+
+test("D14, lien copié, session neuve, aucune donnée envoyée", async ({ page, context, browser, baseURL }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const seen: string[] = [];
+  const watch = (p: Page) => p.on("request", (r) => seen.push([r.method(), new URL(r.url()).pathname + new URL(r.url()).search, r.postData() ?? "", r.headers().referer ?? ""].join(" ")));
+  watch(page);
+  await open(page);
+  await page.getByLabel("Kilomètres en plus, aller-retour").fill("12");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
+  await page.getByRole("button", { name: "Copier le lien" }).click();
+  await expect(page.locator("#lien-etat")).toHaveText("Lien copié.");
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  expect(url).toBe(baseURL + LINK);
+
+  const fresh = await browser.newContext({ timezoneId: "Asia/Tokyo" });
+  const other = await fresh.newPage();
+  await other.clock.setFixedTime(new Date(cases.now));
+  watch(other);
+  await other.goto(url);
+  await ready(other);
+  await expect(verdict(other)).toHaveText("Vous perdez 0,84 €");
+  await expect(other.locator("#calcul")).not.toContainText("Au mieux");
+  await other.getByRole("button", { name: "Utiliser les prix actuels" }).click();
+  await expect(verdict(other)).toHaveText("Vous perdez 0,84 €");
+  await other.locator("#langue").click();
+  await expect(other.locator("#verdict")).toHaveText("You lose €0.84");
+  await fresh.close();
+
+  const base = new URL(baseURL!).pathname;
+  const allowed = new RegExp(`^GET ${base}(en/|lien\\.js|style\\.css|favicon\\.svg|curseur(-minimum)?\\.svg|fonts/[\\w.-]+|app/\\w+\\.js|api/v1/(meta|places|departments/\\d\\d/stations))?  [^?#]*$`);
+  expect(seen.length).toBeGreaterThan(15);
+  expect(seen.filter((line) => !allowed.test(line))).toEqual([]);
+});
+
+test("lien : prix vus différents, station disparue, lien abîmé", async ({ page }) => {
+  await open(page, LINK.replace("1898-1859", "1950-1800"));
+  await expect(page.locator("#etat")).toContainText("Prix partagés par un lien, lus dans le fichier du 31 décembre 2026 à 11:40, heure de Paris.");
+  await expect(page.locator("#etat")).toContainText("Depuis, au moins un prix a changé ou a été redéclaré.");
+  await expect(page.locator(".totem-from .price")).toContainText("1,950");
+  await expect(page.locator(".totem-from")).toContainText("Prix actuel : 1,898 €, déclaré le 31 déc. à 09:59");
+  await expect(verdict(page)).toHaveText("Vous gagnez 3,60 €");
+  await page.getByRole("button", { name: "Utiliser les prix actuels" }).click();
+  await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
+  await open(page, LINK.replace("t=26000014", "t=26000099"));
+  await page.reload();
+  await expect(page.locator("#etat")).toContainText("Une station de ce lien n'est plus dans le fichier. Les prix partagés restent affichés ; vous pouvez en choisir une autre.");
+  await expect(verdict(page)).toHaveText("Aucun détour utile : station absente du fichier actuel");
+  await expect(page.locator(".totem-to")).toContainText("Déclaré le 31 déc. à 00:01");
+  await expect(page.locator("#calcul")).toBeEmpty();
+  await open(page, "#f=26000013&t=x");
+  await page.reload();
+  await expect(page.locator("#etat")).toContainText("Ce lien est incomplet : voici le cas de départ.");
+});
+
+test("D16 et D17, la moins chère fait perdre, la saisie change le rang", async ({ page }) => {
+  await open(page);
+  await choose(page, "bourg les valence");
+  await page.locator("#depart").selectOption("26500004");
+  const expected = [["BOULEVARD GUSTAVE ANDRE", "+0,96"], ["Les Chabanneries", "+0,69"]] as const;
+  const check = async () => {
+    for (const [i, [address, balance]] of expected.entries()) {
+      await expect(row(page, i + 1)).toContainText(address);
+      await expect(row(page, i + 1)).toContainText(balance);
+      await expect(row(page, i + 1)).toContainText("au mieux");
+    }
+    await expect(page.locator("#encart")).toContainText(/au mieux, −0,20\s€ contre \+0,96\s€ ici/);
+  };
+  await check();
+  await expect(page.locator("#liste .way", { hasText: "La moins chère" })).toContainText("RN7");
+  await expect(verdict(page)).toHaveText("Rentable sous 9,2 km de détour");
+
+  await page.getByLabel("Kilomètres en plus, aller-retour").fill("12");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,56 €");
+  await expect(page.locator("#note-km")).toHaveText("Vos kilomètres, pour cette station seulement.");
+  await expect(page.locator("#calcul")).not.toContainText("Au mieux");
+  await expect(row(page, 1)).toContainText("Les Chabanneries");
+  await expect(row(page, 1)).toContainText(/3,8\s+km au minimum/);
+  const typed = page.locator("#liste .way", { hasText: "GUSTAVE ANDRE" });
+  await expect(typed).toContainText(/−0,56\s€/);
+  await expect(typed).not.toContainText("au mieux");
+  await page.getByRole("button", { name: "Revenir au minimum" }).click();
+  await check();
+  await page.getByRole("button", { name: "Voir la moins chère" }).click();
+  await expect(page.locator(".totem-to")).toContainText("RN7");
+  await expect(verdict(page)).toBeFocused();
+});
+
+test("D15, clavier seul à 360 px", async ({ page }) => {
+  await open(page);
+  const press = async (key: string, until: string) => {
+    for (let i = 0; i < 60; i++) {
+      if (await page.evaluate((selector) => document.activeElement?.matches(selector) ?? false, until)) return;
+      await page.keyboard.press(key);
+    }
+    throw new Error(`${until} hors d'atteinte`);
+  };
+  await press("Tab", "#curseur");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#curseur")).toHaveValue("6");
+  await expect(page.locator("#curseur")).toHaveAttribute("aria-valuetext", /^6\skm\. Vous gagnez 0,36\s€$/);
+  await expect(page.locator("#calcul")).not.toContainText("Au mieux");
+  await press("Tab", "#minimum");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#calcul")).toContainText("Au mieux");
+  await press("Tab", "#changer");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#recherche")).toBeFocused();
+  await page.keyboard.type("bourg les val");
+  await expect(page.locator("#resultats button")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(verdict(page)).toBeFocused();
+  await press("Tab", ".way");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(verdict(page)).toBeFocused();
+  await expect(verdict(page)).toBeInViewport({ ratio: 1 });
+});
+
+for (const width of [320, 360, 768, 1100, 1440]) {
+  test(`D15, aucun débordement à ${width} px, cibles de 44 px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of ["./", "./en/", "./methode/", "./en/method/"]) {
+      await page.goto(path);
+      if (!path.includes("eth")) await ready(page);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
+      const cut = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".price, .totem p, #verdict, .way span, .box, .button")]
+        .filter((e) => e.offsetParent && !e.classList.contains("visually-hidden") && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map((e) => e.className || e.id));
+      expect(cut, path).toEqual([]);
+      const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button, main select, main input, .lang, summary, .fuels label")]
+        .filter((e) => e.offsetParent && e.getBoundingClientRect().height < 43.5).map((e) => `${e.id || e.className} ${e.getBoundingClientRect().height}`));
+      expect(small, path).toEqual([]);
+    }
+  });
+}
+
+test("mouvement réduit", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe("auto");
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+});
+
+test("latence : l'exemple daté reste lisible, la saisie est gardée", async ({ page }) => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/meta", async (route) => { await gate; await route.continue(); });
+  await page.goto("./");
+  await expect(page.locator("#etat")).toContainText("Exemple aux prix du 31 décembre 2026 à 11:40, heure de Paris. Chargement des prix actuels…");
+  await page.getByLabel("Kilomètres en plus, aller-retour").fill("4,5");
+  await expect(page.locator("#note-km")).toHaveText("Moins que le vol d'oiseau : possible si la station est sur votre trajet.");
+  release();
+  await ready(page);
+  await expect(page.getByLabel("Kilomètres en plus, aller-retour")).toHaveValue("4,5");
+  await expect(verdict(page)).toHaveText("Vous gagnez 0,66 €");
+});
+
+test("saisie refusée, zone vide", async ({ page }) => {
+  await open(page);
+  await page.getByLabel("Litres").fill("-4");
+  await expect(page.locator("#litres-erreur")).toHaveText("Entre 1 et 1 000 litres.");
+  await expect(page.locator("#calcul")).toContainText("40 L");
+  await page.getByLabel("Commune ou code postal").fill("zzzz");
+  await expect(page.locator("#recherche-etat")).toHaveText("Aucune station pour cette recherche. Essayez un code postal voisin.");
+});
+
+test("constats, export et D10", async ({ page, request }) => {
+  const { findings } = await (await request.get("api/v1/meta")).json();
+  expect(FINDINGS).toEqual({ stations: findings.stations_with_cheaper_neighbour, losing: findings.trips[0].losing, otherPays: findings.trips[0].other_neighbour_pays,
+    percent: String(findings.trips[0].percent).replace(".", ","), percentAt10: String(findings.trips[1].percent).replace(".", ","), older: String(findings.percent_older_than_7_days).replace(".", ",") });
+  await open(page);
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Télécharger le CSV" }).click();
+  expect((await waiting).suggestedFilename()).toBe("prix-carburants-26.csv");
+  await page.getByLabel("Commune ou code postal").fill("99999");
+  await expect(page.locator("#resultats button")).toHaveCount(0);
+});
+
+// ------------------------------------------------------------------ défauts trouvés par la recette
+const priced = (s: Station, fuel: "Gazole" | "GPLc", change: object): Station => ({ ...s, fuels: { ...s.fuels, [fuel]: { ...s.fuels[fuel], ...change } } });
+const narrow = (text: string) => text.replace(/\s+/g, " ").trim();
+const neighbour = { ...cases.stations.find((s) => s.id === "11100017")!, id: "11100099", address: "1 rue Voisine", closure: null,
+  fuels: { ...cases.stations.find((s) => s.id === "11100017")!.fuels, Gazole: { status: "priced" as const, price: 2.089, updated_at: "2026-12-31T08:00:00+01:00", outlier: false } } };
+/** Narbonne : 11100017, fermée jusqu'au 1er janvier, et une voisine ouverte et plus chère. */
+const narbonne = (page: Page) => page.route("**/api/v1/departments/11/stations", (route) => route.fulfill({
+  json: { department: "11", file_time: cases.now, stations: [cases.stations.find((s) => s.id === "11100017"), neighbour] } }));
+
+test("B1, le destinataire lit l'âge et l'avertissement de l'expéditeur", async ({ page, context, browser }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const old = (s: Station) => s.id === "26000013" ? priced(s, "GPLc", { price: 1.069, updated_at: "2026-10-08T09:44:00+02:00" })
+    : s.id === "26000020" ? priced(s, "GPLc", { price: 1.065, updated_at: "2026-12-24T07:29:51+01:00" }) : s;
+  await serve(page, "26", old);
+  await open(page);
+  await page.getByRole("radio", { name: "GPLc" }).check();
+  // Le site propose un départ au prix valable : l'ancien est un choix du visiteur.
+  await expect(page.locator(".totem-from")).not.toContainText("Prix trop ancien");
+  await page.locator("#depart").selectOption("26000013");
+  await page.locator('#mieux [data-to="26000020"]').click();
+  const totems = narrow(await page.locator("#totems").innerText());
+  expect(totems).toContain("Déclaré le 8 oct. à 09:44 Prix trop ancien, non classé");
+  expect(totems).toContain("Prix déclaré il y a 7 jours. Vérifiez avant de partir.");
+  await page.getByRole("button", { name: "Copier le lien" }).click();
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+
+  const fresh = await browser.newContext({ timezoneId: "Asia/Tokyo", viewport: { width: 360, height: 740 } });
+  const other = await fresh.newPage();
+  await other.clock.setFixedTime(new Date(cases.now));
+  await serve(other, "26", old);
+  await other.goto(url);
+  await ready(other);
+  await expect(other.locator("#etat")).toContainText("Ils n'ont pas changé depuis.");
+  expect(narrow(await other.locator("#totems").innerText())).toBe(totems);
+  // Sans l'API, le lien suffit : dates, avertissements et saisie à la main (G4).
+  await other.unrouteAll();
+  await other.route("**/api/**", (route) => route.abort());
+  await other.reload();
+  await expect(other.locator(".caution")).toContainText("Prix actuels indisponibles");
+  for (const part of ["Déclaré le 8 oct. à 09:44", "Prix trop ancien, non classé", "Prix déclaré il y a 7 jours"]) await expect(other.locator("#totems")).toContainText(part);
+  await fresh.close();
+});
+
+test("B1, lien : fermeture, prix redéclaré, date absente, autre année", async ({ page }) => {
+  await narbonne(page);
+  const link = "#f=11100099&t=11100017&c=Gazole&l=40&k=0.20&p=2089-1968&d=2026-12-31T11:40";
+  await open(page, `${link}&u=2026-12-31T07:00:00Z~2026-12-18T09:08:55Z`);
+  await expect(page.locator(".totem-to")).toContainText("Déclaré le 18 déc. à 10:08");
+  await expect(page.locator(".totem-to")).toContainText("Fermeture annoncée jusqu'au 1er janvier 2027");
+  await expect(page.locator(".totem-to")).toContainText("Prix déclaré il y a 13 jours. Vérifiez avant de partir.");
+  await expect(verdict(page)).toHaveText("Aucun détour utile : fermeture annoncée jusqu'au 1er janvier 2027");
+  await page.goto("about:blank");
+  await open(page, link);
+  await expect(page.locator(".totem-from")).toContainText("Date du prix inconnue");
+  await page.goto("about:blank");
+  await page.clock.setFixedTime(new Date("2027-01-06T10:00:00+01:00"));
+  await open(page, LINK);
+  await expect(page.locator(".totem-from")).toContainText("Déclaré le 31 déc. 2026 à 09:59");
+});
+
+test("G1, aucune promesse vers une station fermée ou en rupture", async ({ page }) => {
+  await narbonne(page);
+  await open(page, from("11100099", "11100017"));
+  await expect(verdict(page)).toHaveText("Aucun détour utile : fermeture annoncée jusqu'au 1er janvier 2027");
+  for (const part of ["#calcul", "#route", "#annonce"]) await expect(page.locator(part)).not.toContainText(/au mieux|on gagne|rentable/i);
+  await page.goto("about:blank");
+  await open(page, from("11100017", "11100099"));
+  await expect(verdict(page)).toHaveText("Départ à changer : fermeture annoncée jusqu'au 1er janvier 2027");
+  // Prix qui n'est plus communiqué, d'un côté puis de l'autre, avec un lien puis sans prix partagés.
+  for (const [id, text] of [["26000014", "Aucun détour utile : prix non communiqué"], ["26000013", "Départ à changer : prix non communiqué"]] as const) {
+    await serve(page, "26", (s) => s.id === id ? { ...s, fuels: { ...s.fuels, Gazole: { status: "unknown" } } } : s);
+    for (const link of [LINK, from("26000013", "26000014")]) {
+      await page.goto("about:blank");
+      await open(page, link);
+      await expect(verdict(page)).toHaveText(text);
+    }
+  }
+  await page.goto("about:blank");
+  await open(page, LINK.replace("f=26000013", "f=26000099"));
+  await expect(verdict(page)).toHaveText("Départ à changer : station absente du fichier actuel");
+  // Rupture survenue depuis l'envoi du lien, puis lien sans prix.
+  await serve(page, "26", (s) => s.id === "26000014" ? { ...s, fuels: { ...s.fuels, Gazole: { status: "shortage", since: "2026-12-31T08:14:20+01:00" } } } : s);
+  for (const link of [LINK, from("26000013", "26000014")]) {
+    await page.goto("about:blank");
+    await open(page, link);
+    await expect(verdict(page)).toHaveText("Aucun détour utile : rupture signalée le 31 décembre");
+  }
+});
+
+test("G2, l'heure affichée est celle du fichier des prix", async ({ page }) => {
+  const file = (time: string, price: number) => ({ department: "26", file_time: time, stations: cases.stations.filter((s) => s.postcode.startsWith("26")).map((s) => s.id === "26000013" ? priced(s, "Gazole", { price }) : s) });
+  await page.route("**/api/v1/meta", (route) => route.fulfill({ json: { file_time: "2026-12-31T13:40:36+01:00", stale: false, sample: false } }));
+  // Le premier appel rend l'ancien fichier, comme le ferait le cache ; la revalidation rend le nouveau.
+  let updated = true;
+  let calls = 0;
+  await page.route("**/api/v1/departments/26/stations", (route) => route.fulfill({ json: ++calls > 1 && updated
+    ? file("2026-12-31T13:40:36+01:00", 1.998) : file("2026-12-31T11:40:36+01:00", 1.898) }));
+  await open(page);
+  await expect(page.locator("#etat")).toContainText("à 13:40");
+  await expect(page.locator(".totem-from .price")).toContainText("1,998");
+  updated = false;
+  await page.reload();
+  await ready(page);
+  await expect(page.locator("#etat")).toContainText("à 11:40");
+  await expect(page.locator(".totem-from .price")).toContainText("1,898");
+});
+
+test("G3, recherche : le compte affiché et la suite ; M4, outre-mer", async ({ page }) => {
+  await page.route("**/api/v1/places", (route) => route.fulfill({ json: Array.from({ length: 20 }, (_, i) => ({ postcode: String(75001 + i), city: "Paris", department: "75", stations: 1 })) }));
+  await open(page);
+  const field = page.getByLabel("Commune ou code postal");
+  await field.fill("paris");
+  await expect(page.locator("#recherche-etat")).toHaveText("6 communes affichées sur 20. Un code postal précise la recherche.");
+  await page.getByRole("button", { name: "Voir les 12 suivantes" }).click();
+  await expect(page.locator("#resultats [data-place]")).toHaveCount(18);
+  await expect(page.locator("#resultats [data-place]").nth(6)).toBeFocused();
+  await page.getByRole("button", { name: "Voir les 2 suivantes" }).click();
+  await expect(page.locator("#recherche-etat")).toHaveText("20 communes trouvées");
+  await field.fill("97400");
+  await expect(page.locator("#recherche-etat")).toContainText("Le fichier officiel ne contient aucune station d'outre-mer.");
+});
+
+test("G4 et M8, département en échec : saisie à la main, message situé, focus", async ({ page }) => {
+  await open(page);
+  let down = true;
+  await page.route("**/api/v1/departments/06/stations", (route) => down ? route.abort() : route.continue());
+  await page.getByLabel("Commune ou code postal").fill("06670");
+  await page.locator("#resultats button").first().click();
+  await expect(page.locator("#etat")).toContainText(/Prix indisponibles pour 06670 colomars/i);
+  await expect(page.locator("#etat")).toContainText("En attendant, le calcul précédent reste affiché.");
+  const again = page.getByRole("button", { name: "Réessayer" });
+  await expect(again).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(again).toBeFocused();
+  await page.getByLabel("Prix au départ").fill("1,90");
+  await page.getByLabel("Prix à destination").fill("1,85");
+  await expect(verdict(page)).toHaveText("Rentable sous 10,0 km de détour");
+  down = false;
+  await again.click();
+  await ready(page);
+  await expect(page.locator(".totem-from")).toContainText("1,938");
+  await expect(verdict(page)).toBeFocused();
+  await expect(page.locator("#manuel")).toBeHidden();
+});
+
+test("G4, lien ouvert sans API : saisir, effacer, retrouver les prix du lien", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goto(`./${LINK}`);
+  await page.getByLabel("Prix au départ").fill("1,90");
+  await page.getByLabel("Prix à destination").fill("1,85");
+  await expect(page.locator("#etat")).not.toContainText("Prix partagés");
+  await expect(page.locator(".totem-from")).toContainText("Prix saisi");
+  await page.getByLabel("Prix au départ").fill("");
+  await page.getByLabel("Prix à destination").fill("");
+  await expect(page.locator("#etat")).toContainText("Prix partagés");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
+  // Stations inconnues sans l'API : changer de carburant quitte le lien, restent les deux champs, pas un chargement sans fin.
+  await page.goto("about:blank");
+  await page.goto(`./${from("26500004", "26000016")}&p=1905-1859&d=2026-12-31T11:40`);
+  await expect(page.locator(".totem-from")).toContainText("Station 26500004");
+  await page.getByRole("radio", { name: "E10" }).check();
+  await expect(verdict(page)).toHaveText("Saisissez deux prix pour voir le seuil.");
+  // Une recherche en échec ne promet pas de champs.
+  await page.unrouteAll();
+  await page.route("**/api/v1/places", (route) => route.abort());
+  await page.reload();
+  await ready(page);
+  await page.getByLabel("Commune ou code postal").fill("lyon");
+  await expect(page.locator("#recherche-etat")).toHaveText("Recherche indisponible. Réessayez dans un instant.");
+});
+
+test("G5, impression en noir sur blanc", async ({ page }) => {
+  await open(page);
+  await page.emulateMedia({ media: "print" });
+  for (const path of ["./", "./methode/"]) {
+    await page.goto(path);
+    const pale = await page.evaluate(() => {
+      const light = (color: string) => { const [r, g, b] = color.match(/[\d.]+/g)!.map((v) => { const c = Number(v) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+      return [...document.querySelectorAll<HTMLElement>("body *")].filter((e) => e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()))
+        .filter((e) => { const style = getComputedStyle(e); return 1.05 / (light(e instanceof SVGElement ? style.fill : style.color) + 0.05) < 7; }).map((e) => `${e.id || e.className || e.tagName} ${e.textContent!.slice(0, 20)}`);
+    });
+    expect(pale, path).toEqual([]);
+  }
+  await expect(page.locator(".lang")).toBeHidden();
+});
+
+test("G6, un pas de curseur ne redessine que ce qui change", async ({ page }) => {
+  await open(page, from("26000007", "26000014"));
+  await expect(page.locator("#suite summary")).toBeVisible();
+  const count = () => page.evaluate(async () => {
+    const added: string[] = [];
+    const watch = new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) added.push(`${(r.target as Element).id || (r.target as Element).className || r.target.nodeName}`); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    const cursor = document.querySelector<HTMLInputElement>("#curseur")!;
+    for (const type of ["input", "change"]) { if (type === "input") cursor.stepUp(); cursor.dispatchEvent(new Event(type, { bubbles: true })); }
+    await new Promise((done) => setTimeout(done));
+    return added;
+  });
+  await count();
+  const added = await count();
+  expect(added.filter((name) => /totems|carburants|depart|etat|route|tableau|liste-suite/.test(name))).toEqual([]);
+  expect(added.length).toBeLessThan(20);
+  // La suite est écrite dès le clic, avant même que le volet s'ouvre, puis reste juste.
+  const [shown, rest] = await page.evaluate(() => {
+    const summary = document.querySelector<HTMLElement>("#suite summary")!;
+    summary.click();
+    return [document.querySelectorAll("#reste .way").length, Number(/\d+/.exec(summary.textContent!)![0])];
+  });
+  expect(shown).toBe(rest);
+  const balances = await page.locator("#liste .way .amount").allInnerTexts();
+  const values = balances.map((text) => Number(text.replace("−", "-").replace(",", ".").match(/[+-]?[\d.]+/)![0]));
+  expect(values.length).toBeGreaterThan(8);
+  expect(values).toEqual([...values].sort((a, b) => b - a));
+  expect(await page.locator("#liste .rank").allInnerTexts()).toEqual(values.map((_, i) => String(i + 1)));
+});
+
+test("M1, un lien ne déplace pas la page en se chargeant", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { shift: 0 });
+    new PerformanceObserver((list) => { for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shift: number }).shift += e.value; }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.route("**/api/v1/departments/**", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
+  for (const link of ["", from("26500004", "26000016"), `${from("26500004", "26000016")}&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`]) {
+    await page.goto("about:blank");
+    await open(page, link);
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => (window as unknown as { shift: number }).shift), link).toBeLessThan(0.1);
+  }
+});
+
+test("M2, le verdict est annoncé et visible après le choix d'une commune", async ({ page }) => {
+  for (const [width, motion] of [[360, "no-preference"], [360, "reduce"], [1440, "no-preference"]] as const) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.emulateMedia({ reducedMotion: motion });
+    await page.goto("about:blank");
+    await open(page);
+    await choose(page, "06670");
+    await expect(page.locator("#annonce")).toContainText("Aucune station moins chère à 10 km, à vol d'oiseau.");
+    await expect(verdict(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".totem-from .price")).toBeInViewport({ ratio: 1 });
+    // En deux colonnes, rien ne bouge : le visiteur continue ses choix.
+    await expect(page.locator(width === 360 ? "#verdict" : "#depart")).toBeFocused();
+  }
+});
+
+test("l'annonce dit l'âge des prix, sans le répéter à chaque pas du curseur", async ({ page }) => {
+  await open(page, from("26000007", "26000005"));
+  await page.getByLabel("Litres").fill("50");
+  await expect(page.locator("#annonce")).toContainText("Départ : déclaré le 31 déc. à 07:31.");
+  await expect(page.locator("#annonce")).toContainText("Moins chère : déclaré le 24 déc. à 07:29. Prix déclaré il y a 7 jours. Vérifiez avant de partir");
+  await page.locator("#curseur").press("ArrowRight");
+  await expect(page.locator("#annonce")).not.toContainText("déclaré");
+});
+
+test("nuit du 31 décembre : l'année est écrite, l'accueil tient", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.clock.setFixedTime(new Date("2027-01-01T00:30:00+01:00"));
+  await open(page);
+  await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
+  await expect(page.locator(".totem-from")).toContainText("Déclaré le 31 déc. 2026 à 09:59");
+  await expect(row(page, 1).locator(".facts")).toContainText(/1,859\s€ du 31 déc\. 2026/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("le rang reste sur une ligne au-delà de 99", async ({ page }) => {
+  await open(page);
+  const lines = await page.locator("#liste .rank").first().evaluate((rank) => {
+    rank.textContent = "100";
+    const range = document.createRange();
+    range.selectNodeContents(rank);
+    return range.getClientRects().length;
+  });
+  expect(lines).toBe(1);
+});
+
+test("M3, trajet gratuit : aucune zone de perte", async ({ page }) => {
+  await open(page);
+  await page.getByLabel("Coût au kilomètre").fill("0");
+  await expect(page.locator("#route .zone-loss")).toHaveCount(0);
+});
+
+test("M5 et M6, liens impossibles", async ({ page }) => {
+  for (const [link, notice] of [[LINK.replace("d=2026-12-31T11:40", "d=2026-19-39T29:59"), "Ce lien est incomplet : voici le cas de départ."],
+    [from("97000001", "26000014"), "Une station de ce lien n'est plus dans le fichier : le site l'a remplacée."],
+    [LINK.replace("f=26000013", "f=97000001"), "Une station de ce lien n'est plus dans le fichier. Les prix partagés restent affichés"]] as const) {
+    await page.goto("about:blank");
+    await open(page, link);
+    await expect(page.locator("#etat")).toContainText(notice);
+    await expect(page.locator("body")).not.toContainText(/Invalid|NaN/);
+  }
+});
+
+test("M7, texte seul à 200 % à 360 px", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  const cut = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".fuels label > span")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+  expect(cut).toEqual([]);
+  // Tableau ouvert : il défile dans son cadre, pas la page.
+  await page.locator(".figures summary").click();
+  await expect(page.locator("#tableau tr.here")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("M9, sans JavaScript, pas de bouton vers des champs inactifs", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto(baseURL!);
+  await expect(page.locator("#changer")).toBeHidden();
+  await context.close();
+});
+
+test("M10, le contour de focus entoure le champ et son unité", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Tab");
+  await page.getByLabel("Litres").focus();
+  expect(await page.evaluate(() => { const box = document.querySelector("#litres")!.parentElement!; return [getComputedStyle(box).outlineStyle, getComputedStyle(box.querySelector("input")!).outlineStyle]; })).toEqual(["solid", "none"]);
+});
+
+test("un prix est toujours affiché avec sa date et son état", async ({ page }) => {
+  await open(page, from("26000005", "26000014"));
+  await expect(page.locator("#depart option[value='26000013']")).toHaveText(/1,898\s€ du 31 déc\./);
+  await expect(page.locator("#depart option[value='26000019']")).toHaveText(/1,999\s€ du 11 déc\./);
+  await expect(row(page, 1).locator(".facts")).toContainText(/1,859\s€ du 31 déc\./);
+  await expect(page.locator(".apart li", { hasText: "Station d'autoroute" }).first()).toContainText(/€ du \d+ déc\./);
+});
+
+const SHARED = { "": ["Prix actuels indisponibles. Calcul fait avec les prix du lien, à vérifier avant de partir.", "Vous perdez 0,84 €"],
+  "en/": ["Current prices unavailable. Worked out with the prices in the link: check them before you go.", "You lose €0.84"] } as const;
+for (const lang of ["", "en/"] as const) test(`lien ouvert pendant une panne : la réserve est au verdict et dans l'annonce ${lang}`, async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goto(`./${lang}${LINK}`);
+  const [warning, answer] = SHARED[lang];
+  await expect(verdict(page)).toHaveText(answer);
+  await expect(page.locator(".sign + #calcul .caution")).toHaveText(warning);
+  await expect(page.locator("#annonce")).toContainText(answer);
+  await expect(page.locator("#annonce")).toContainText(warning.replace(/\.$/, ""));
+  await expect(page.locator("#etat")).not.toContainText(/Prix indisponibles|Prices unavailable/);
+  // Une station déjà fermée au partage : aucun calcul, donc rien à en dire.
+  await page.goto("about:blank");
+  await page.goto(`./${lang}${LINK}&s=~c2027-01-04T23:00:00Z`);
+  await expect(page.locator(".caution")).toHaveText(lang ? "Current prices unavailable." : "Prix actuels indisponibles.");
+  // Prix revenus : la réserve disparaît.
+  await page.unroute("**/api/**");
+  await page.locator('[data-action="retry"]').click();
+  await ready(page);
+  await expect(page.locator(".caution")).toHaveCount(0);
+});
+
+test("distance inconnue : elle est dite, le seuil n'est pas promis rentable", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goto(`./${from("26500004", "26000016")}&p=1863-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`);
+  await expect(page.locator(".totem-from")).toContainText("Station 26500004");
+  await expect(verdict(page)).toHaveText("Distance inconnue : seuil à 0,8 km de détour");
+  await expect(page.locator("#annonce")).toContainText("Distance inconnue : seuil à 0,8 km de détour");
+  await expect(page.locator("#reponse")).not.toContainText("Rentable sous");
+  await page.getByLabel("Kilomètres en plus, aller-retour").fill("2");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,24 €");
+});
+
+test("prix de plus de 30 jours : aucun gain annoncé, même sans l'API", async ({ page }) => {
+  const old = "&km=8&p=1998-1700&d=2026-11-30T10:00&u=2026-12-30T08:00:00Z~2026-10-01T08:00:00Z";
+  const swapped = old.replace(/u=(.*)~(.*)/, "u=$2~$1");
+  for (const down of [false, true]) {
+    if (down) await page.route("**/api/**", (route) => route.abort());
+    // Avec l'API, les deux stations ont un prix actuel valable : seul le lien est en cause.
+    for (const [link, text] of down ? [[old, "Aucun détour utile : prix déclaré il y a plus de 30 jours"], [swapped, "Départ à changer : prix déclaré il y a plus de 30 jours"],
+      [old.replace(/&u=.*/, ""), "Départ à changer : date du prix inconnue"]] as const
+      : [[old, "Prix du lien trop anciens"], [swapped, "Prix du lien trop anciens"], [old.replace(/&u=.*/, ""), "Prix du lien sans date"]] as const) {
+      await page.goto("about:blank");
+      await page.goto(`./${from("26000013", "26000014", link)}`);
+      await expect(page.locator("#reponse")).toHaveAttribute("data-phase", down ? "error" : "ready");
+      await expect(verdict(page)).toHaveText(text);
+      await expect(page.locator("#calcul")).not.toContainText("€");
+    }
+  }
+});
+
+test("lien ouvert des semaines plus tard pendant une panne : l'âge des prix est celui du jour", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.clock.setFixedTime(new Date("2027-02-15T10:00:00+01:00"));
+  await page.goto(`./${LINK.replace("1898-1859", "1998-1700")}`);
+  await expect(page.locator("#reponse")).toHaveAttribute("data-phase", "error");
+  await expect(verdict(page)).toHaveText("Départ à changer : prix déclaré il y a plus de 30 jours");
+  await expect(page.locator(".totem-to")).toContainText("Prix trop ancien, non classé");
+  // Le lien quitté, l'exemple daté se lit de nouveau à sa date.
+  await page.getByRole("radio", { name: "E10" }).check();
+  await page.getByRole("radio", { name: "Gazole" }).check();
+  await expect(page.locator("#etat")).toContainText("Exemple aux prix du 31 décembre 2026 à 11:40");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
+});
+
+test("anglais, 360 px, texte agrandi : le signe reste avec son montant", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await open(page, `en/${from("26000016", "26600014")}`);
+  await page.locator(".figures summary").click();
+  for (const size of ["100%", "150%", "200%"]) {
+    await page.evaluate((value) => { document.documentElement.style.fontSize = value; }, size);
+    const [seen, apart] = await page.evaluate(() => {
+      const found: string[] = [], cut: string[] = [];
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) for (const match of walk.currentNode.textContent!.matchAll(/[−+]€/g)) {
+        const top = (at: number) => { const range = document.createRange(); range.setStart(walk.currentNode, at); range.setEnd(walk.currentNode, at + 1); return range.getClientRects()[0]?.top; };
+        if (top(match.index) === undefined) continue;
+        found.push(match[0]);
+        if (top(match.index) !== top(match.index + 1)) cut.push(walk.currentNode.textContent!);
+      }
+      return [found.length, cut];
+    });
+    expect(seen).toBeGreaterThan(8);
+    expect(apart, size).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), size).toBeLessThanOrEqual(0);
+  }
+});
+
+test("sans verdict, pas de volet de calcul vide", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".figures")).toBeVisible();
+  await page.goto("about:blank");
+  await open(page, LINK.replace("t=26000014", "t=26000099"));
+  await expect(verdict(page)).toHaveText("Aucun détour utile : station absente du fichier actuel");
+  await expect(page.locator(".figures")).toBeHidden();
+  await page.getByRole("button", { name: "Utiliser les prix actuels" }).click();
+  await expect(page.locator(".figures")).toBeVisible();
+});
+
+/** Bandol et ses voisines, relevées dans le fichier du 31 décembre 2026 à 11:40 : numéro, commune, adresse, position, Gazole, GPLc. */
+const BANDOL = ([
+  ["83150001", "Bandol", "1103 Avenue Dei Reganeu", 43.15392, 5.74431, 1.889, "2026-12-23T12:07:31+01:00"],
+  ["83150002", "BANDOL", "6 Route du Beausset", 43.14936, 5.76446, 1.889, "2026-12-31T09:00:05+01:00"],
+  ["83150003", "BANDOL", "CAPITAINERIE DU PORT", 43.134082, 5.757068, 2.81, "2026-09-24T15:40:56+02:00"],
+  ["83110002", "Sanary-sur-Mer", "255 Rte de Bandol, RN559", 43.124086, 5.790495, 1.86, "2026-12-31T00:01:00+01:00"],
+  ["83190001", "OLLIOULES", "55 Chemin de la Bouyère", 43.12487, 5.87574, 1.881, "2026-12-30T22:43:00+01:00", 1.049],
+  ["83190004", "Ollioules", "427 Avenue de la Résistance", 43.133, 5.846, 1.899, "2026-12-18T20:00:00+01:00"],
+  ["83270003", "Saint-Cyr-sur-Mer", "ZAC DES PRADEAUX", 43.183229, 5.695113, 1.879, "2026-12-31T08:16:13+01:00"],
+] as const).map(([id, city, address, lat, lon, gazole, updated_at, lpg]): Station => ({
+  id, city, address, lat, lon, postcode: id.slice(0, 5), motorway: false, closure: null,
+  fuels: { ...Object.fromEntries(["E10", "SP95", "SP98", "E85"].map((fuel) => [fuel, { status: "not_sold" }])), Gazole: { status: "priced", price: gazole, updated_at, outlier: false },
+    GPLc: lpg ? { status: "priced", price: lpg, updated_at, outlier: false } : { status: "not_sold" } } as Station["fuels"],
+}));
+async function bandol(page: Page, change: (s: Station) => Station = (s) => s): Promise<void> {
+  await page.route("**/api/v1/departments/83/stations", (route) => route.fulfill({ json: { department: "83", file_time: cases.now, stations: BANDOL.map(change) } }));
+  await page.route("**/api/v1/places", (route) => route.fulfill({ json: [{ postcode: "83150", city: "BANDOL", department: "83", stations: 3 }] }));
+}
+const aged = (s: Station): Station => s.postcode === "83150" ? { ...s, fuels: { ...s.fuels, Gazole: { ...s.fuels.Gazole, updated_at: "2026-09-24T15:40:56+02:00" } } } : s;
+
+test("départ proposé : un prix valable, dans la commune ou au plus près, et la page le dit", async ({ page }) => {
+  await bandol(page, aged);
+  await open(page);
+  await choose(page, "bandol");
+  await expect(page.locator(".totem-from")).toContainText("255 Rte de Bandol, RN559");
+  await expect(page.locator("#etat")).toContainText(/Aucun prix valable pour ce carburant à 83150 Bandol\s: départ proposé à la station la plus proche qui en a un, à 83110 Sanary-sur-Mer\./i);
+  await expect(page.locator("#depart option:checked")).toContainText("255 Rte de Bandol, RN559");
+  // Les stations de la commune restent offertes, avec leur état.
+  await expect(page.locator("#depart option", { hasText: "CAPITAINERIE" })).toContainText("Prix trop ancien");
+});
+
+test("départ proposé en GPLc : le carburant change, le départ aussi", async ({ page }) => {
+  await bandol(page);
+  await open(page);
+  await choose(page, "bandol");
+  await expect(page.locator(".totem-from")).toContainText("1103 Avenue Dei Reganeu");
+  await expect(page.locator("#etat")).not.toContainText("Aucun prix valable");
+  await page.getByRole("radio", { name: "GPLc" }).check();
+  await expect(page.locator(".totem-from")).toContainText("55 Chemin de la Bouyère");
+  await expect(page.locator("#etat")).toContainText(/à 83150 Bandol\s: départ proposé .*, à 83190 Ollioules\./i);
+  await page.getByRole("radio", { name: "Gazole" }).check();
+  await expect(page.locator(".totem-from")).toContainText("1103 Avenue Dei Reganeu");
+});
+
+test("aucun prix valable à 10 km : la commune reste, et la page le dit", async ({ page }) => {
+  await bandol(page, (s) => s.postcode === "83150" ? aged(s) : { ...s, closure: { type: "permanent", from: null, until: null } });
+  await open(page);
+  await choose(page, "bandol");
+  await expect(page.locator("#depart")).toBeFocused();
+  await expect(verdict(page)).toHaveText("Aucun départ au prix valable à 10 km");
+  await expect(page.locator("#etat")).toContainText(/Aucun prix valable pour ce carburant à 83150 Bandol, ni à 10 km\./i);
+  await expect(page.locator("#depart option")).toHaveCount(4);
+  await expect(page.locator(".totem-from .price")).toContainText("Pas de prix");
+});
+
+const nothingComputed = async (page: Page) => {
+  await expect(page.locator("#calcul")).toBeEmpty();
+  await expect(page.locator("#encart")).toBeEmpty();
+  await expect(page.locator(".amount, #reponse .gain, #choisir .gain, #route .zone-gain").filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator("#choisir")).not.toContainText(/au mieux|solde au moins bon|même prix ou plus/i);
+};
+test("départ trop ancien choisi par le visiteur : prix et distances, aucun solde", async ({ page }) => {
+  await bandol(page);
+  await open(page);
+  await choose(page, "bandol");
+  await page.locator("#depart").selectOption("83150003");
+  await expect(verdict(page)).toHaveText("Départ à changer : prix déclaré il y a plus de 30 jours");
+  await nothingComputed(page);
+  await expect(page.getByRole("heading", { name: "Stations proches, par prix puis par distance" })).toBeVisible();
+  // Prix d'abord ; à prix égal, 1,889 €, la plus proche.
+  await expect(page.locator("#mieux .where > span")).toHaveText(["255 Rte de Bandol, RN559", "ZAC DES PRADEAUX", "55 Chemin de la Bouyère", "6 Route du Beausset", "1103 Avenue Dei Reganeu", "427 Avenue de la Résistance"]);
+  await expect(page.locator("#mieux li").first()).toContainText(/1,860\s€ du 31 déc\. à 2,9\skm à vol d'oiseau/);
+  // Arrivée : elle s'affiche, toujours sans calcul.
+  await page.getByRole("button", { name: "Y aller 255 Rte de Bandol" }).click();
+  await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol, RN559");
+  await expect(verdict(page)).toHaveText(/^Départ à changer/);
+  await nothingComputed(page);
+  // Départ : le calcul reprend.
+  await page.getByRole("button", { name: "En partir 6 Route du Beausset" }).click();
+  await expect(page.locator(".totem-from")).toContainText("6 Route du Beausset");
+  await expect(verdict(page)).toHaveText(/^Rentable sous|^Un aller-retour/);
+  await expect(page.getByRole("heading", { name: "Où aller, du meilleur solde au moins bon" })).toBeVisible();
+});
+
+test("départ fermé ou trop ancien venu d'un lien : aucun solde, liste utilisable à 360 px", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  for (const [change, text] of [[{ closure: { type: "permanent", from: null, until: null } }, "Départ à changer : fermée définitivement"], [{}, "Départ à changer : prix déclaré il y a plus de 30 jours"]] as const) {
+    await serve(page, "26", (s) => s.id !== "26000013" ? s : { ...s, ...change, fuels: { ...s.fuels, Gazole: { ...s.fuels.Gazole, updated_at: "2026-11-01T08:00:00+01:00" } } });
+    for (const lang of ["", "en/"]) {
+      await page.goto("about:blank");
+      await open(page, `${lang}${from("26000013", "26000014")}`);
+      if (!lang) await expect(verdict(page)).toHaveText(text);
+      await nothingComputed(page);
+      await expect(page.locator("#mieux .near")).toHaveCount(7);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      expect(await page.locator("#mieux button").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 43.5).length)).toBe(0);
+    }
+  }
+});
+
+test("lien de plus de 30 jours, prix actuels valables : le lien est en cause, pas le départ", async ({ page }) => {
+  const base = from("26000013", "26000014", "&p=1998-1700&d=2026-11-30T10:00");
+  for (const [dates, text] of [["&u=2026-11-20T08:00:00Z~2026-11-30T08:00:00Z", "Prix du lien trop anciens"], ["&u=2026-12-30T08:00:00Z~2026-10-01T08:00:00Z", "Prix du lien trop anciens"], ["", "Prix du lien sans date"]] as const) {
+    await page.goto("about:blank");
+    await open(page, base + dates);
+    await expect(verdict(page)).toHaveText(text);
+    await expect(page.locator("#calcul")).not.toContainText("€");
+    const button = page.getByRole("button", { name: "Utiliser les prix actuels" });
+    await expect(button).toHaveCount(1);
+    await expect(page.locator(".sign + #calcul button")).toHaveCount(1);
+    await button.click();
+    await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
+    await expect(verdict(page)).toBeFocused();
+  }
+});
+
+for (const lang of ["", "en/"]) test(`panne : « prix actuels indisponibles » une seule fois ${lang}`, async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  for (const link of [LINK, LINK.replace("2026-12-30T23", "2026-10-01T23")]) {
+    await page.goto("about:blank");
+    await page.goto(`./${lang}${link}`);
+    await expect(page.locator(".caution")).toBeVisible();
+    // Sans l'annonce, réservée aux lecteurs d'écran, qui la répète exprès.
+    const text = await page.locator("#reponse").evaluate((node) => [...node.children].filter((e) => e.id !== "annonce").map((e) => (e as HTMLElement).innerText).join(" "));
+    expect(text.match(lang ? /current prices unavailable/gi : /prix actuels indisponibles/gi)).toHaveLength(1);
+  }
+});

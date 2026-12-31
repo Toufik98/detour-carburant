@@ -1,0 +1,1246 @@
+{
+ "sources": {
+  "xml_instantane": {
+   "url": "https://donnees.roulez-eco.fr/opendata/instantane_ruptures",
+   "licence": "Licence Ouverte v2.0 (Etalab)",
+   "licence_url": "https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf",
+   "fiche_data_gouv": "https://www.data.gouv.fr/datasets/prix-des-carburants-en-france-flux-instantane-v2-amelioree",
+   "role": "source amont citée par la fiche",
+   "producteur": "DGCCRF, ministères économiques et financiers",
+   "fichier": "xml_instantane/3a73983bb70f.zip",
+   "octets": 1229757,
+   "sha256": "3a73983bb70f5d05eb35be11dadb3b735d4ff169a89099eddeda27095ead553d",
+   "etag": "\"26e7adfc\"",
+   "publie_le": "Thu, 31 Dec 2026 10:40:36 GMT",
+   "extrait_le": "2026-12-31T10:47:28+00:00",
+   "quota": null,
+   "quota_remise_a_zero": null
+  },
+  "xml_quotidien": {
+   "url": "https://donnees.roulez-eco.fr/opendata/jour",
+   "licence": "Licence Ouverte v2.0 (Etalab)",
+   "licence_url": "https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf",
+   "fiche_data_gouv": "https://www.data.gouv.fr/datasets/prix-des-carburants-en-france-flux-quotidien-1",
+   "role": "source amont citée par la fiche",
+   "producteur": "DGCCRF, ministères économiques et financiers",
+   "fichier": "xml_quotidien/68ed094b865e.zip",
+   "octets": 1146746,
+   "sha256": "68ed094b865edb14e81479ff055b91f5dff946406c3488b17f1bee274cb6454b",
+   "etag": "\"ca4f1ef4\"",
+   "publie_le": "Wed, 30 Dec 2026 23:27:50 GMT",
+   "extrait_le": "2026-12-31T10:47:29+00:00",
+   "quota": null,
+   "quota_remise_a_zero": null
+  },
+  "portail_instantane": {
+   "jeu": "prix-des-carburants-en-france-flux-instantane-v2",
+   "fiche_data_gouv": "https://www.data.gouv.fr/datasets/prix-des-carburants-en-france-flux-instantane-v2-amelioree",
+   "ressource_data_gouv": "edd67f5b-46d0-4663-9de9-e5db1c880160",
+   "url": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/parquet",
+   "licence": "Licence Ouverte v2.0 (Etalab)",
+   "licence_url": "https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf",
+   "traite_le": "2026-12-31T10:36:42.706000+00:00",
+   "lignes_annoncees": 9846,
+   "producteur": "DGCCRF, ministères économiques et financiers",
+   "fichier": "portail_instantane/490d89f871b5.parquet",
+   "octets": 2787736,
+   "sha256": "490d89f871b5332ed9bebb937dac8d4c7b9cadce8cc578259e3a64d9d688f82f",
+   "etag": null,
+   "publie_le": null,
+   "extrait_le": "2026-12-31T10:47:29+00:00",
+   "quota": "50000",
+   "quota_remise_a_zero": "2027-01-01 00:00:00+00:00"
+  },
+  "portail_quotidien": {
+   "jeu": "prix-carburants-quotidien",
+   "fiche_data_gouv": "https://www.data.gouv.fr/datasets/prix-des-carburants-en-france-flux-quotidien-1",
+   "ressource_data_gouv": "336c34b5-a527-4c35-b84d-18462daa7c51",
+   "url": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-carburants-quotidien/exports/parquet",
+   "licence": "Licence Ouverte (Etalab)",
+   "licence_url": "https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf",
+   "traite_le": "2026-12-31T07:07:51.115000+00:00",
+   "lignes_annoncees": 76062,
+   "producteur": "DGCCRF, ministères économiques et financiers",
+   "fichier": "portail_quotidien/dca99a6b76d4.parquet",
+   "octets": 2451330,
+   "sha256": "dca99a6b76d4d2c91d9ae984a762c6f4f824a395c8554f9557319943ee2a7915",
+   "etag": null,
+   "publie_le": null,
+   "extrait_le": "2026-12-31T10:47:44+00:00",
+   "quota": "50000",
+   "quota_remise_a_zero": "2027-01-01 00:00:00+00:00"
+  }
+ },
+ "instant_reference_paris": "2026-12-31 11:40:36",
+ "horodatage": {
+  "dernier_prix_affiche": "2026-12-31 11:39:52",
+  "fichier_publie_utc": "2026-12-31 10:40:36",
+  "avance_apparente_h": 0.99
+ },
+ "instantane": {
+  "grain": "noeud pdv (station) ; prix : station x carburant ; rupture : station x carburant x début",
+  "stations": {
+   "lignes": 9846,
+   "cles": 9846,
+   "sans_coordonnees": 0,
+   "lat_min": 41.391,
+   "lat_max": 51.06257,
+   "lon_min": -4.723,
+   "lon_max": 9.547,
+   "autoroute": 435,
+   "route": 9411,
+   "sans_noeud_horaires": 1267,
+   "automate_24_24": 5927,
+   "stations_de_test": 0
+  },
+  "stations_sans_aucun_prix": 143,
+  "prix": [
+   {
+    "carburant_id": "1",
+    "carburant": "Gazole",
+    "prix": 9656,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.808,
+    "p01": 1.834,
+    "mediane": 1.919,
+    "p99": 2.258,
+    "max": 2.9,
+    "plus_ancien": "2026-03-31 11:41:09",
+    "plus_recent": "2026-12-31 11:39:52"
+   },
+   {
+    "carburant_id": "2",
+    "carburant": "SP95",
+    "prix": 2835,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.795,
+    "p01": 1.869,
+    "mediane": 1.964,
+    "p99": 2.199,
+    "max": 2.71,
+    "plus_ancien": "2026-03-04 10:09:08",
+    "plus_recent": "2026-12-31 11:39:15"
+   },
+   {
+    "carburant_id": "3",
+    "carburant": "E85",
+    "prix": 4017,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 0.699,
+    "p01": 0.749,
+    "mediane": 0.858,
+    "p99": 1.089,
+    "max": 2.249,
+    "plus_ancien": "2026-03-31 10:12:12",
+    "plus_recent": "2026-12-31 11:36:07"
+   },
+   {
+    "carburant_id": "4",
+    "carburant": "GPLc",
+    "prix": 1330,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 0.909,
+    "p01": 0.949,
+    "mediane": 1.079,
+    "p99": 1.347,
+    "max": 1.42,
+    "plus_ancien": "2026-01-29 12:08:45",
+    "plus_recent": "2026-12-31 11:39:52"
+   },
+   {
+    "carburant_id": "5",
+    "carburant": "E10",
+    "prix": 7732,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.765,
+    "p01": 1.809,
+    "mediane": 1.897,
+    "p99": 2.129,
+    "max": 2.59,
+    "plus_ancien": "2025-08-04 10:22:45",
+    "plus_recent": "2026-12-31 11:39:52"
+   },
+   {
+    "carburant_id": "6",
+    "carburant": "SP98",
+    "prix": 7956,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.83,
+    "p01": 1.918,
+    "mediane": 1.99,
+    "p99": 2.299,
+    "max": 2.88,
+    "plus_ancien": "2026-03-06 17:09:45",
+    "plus_recent": "2026-12-31 11:39:52"
+   }
+  ],
+  "doublons_station_carburant": [],
+  "prix_eloignes_de_la_mediane": [
+   {
+    "carburant": "E85",
+    "id": "27201001",
+    "valeur": 1.885,
+    "mediane": 0.858,
+    "maj": "2026-12-28 08:45:00"
+   },
+   {
+    "carburant": "E85",
+    "id": "2210002",
+    "valeur": 1.889,
+    "mediane": 0.858,
+    "maj": "2026-12-30 13:15:12"
+   },
+   {
+    "carburant": "E85",
+    "id": "5200009",
+    "valeur": 1.89,
+    "mediane": 0.858,
+    "maj": "2026-12-30 08:54:21"
+   },
+   {
+    "carburant": "E85",
+    "id": "13011022",
+    "valeur": 1.899,
+    "mediane": 0.858,
+    "maj": "2026-12-27 23:59:00"
+   },
+   {
+    "carburant": "E85",
+    "id": "56300004",
+    "valeur": 1.899,
+    "mediane": 0.858,
+    "maj": "2026-12-30 17:30:32"
+   },
+   {
+    "carburant": "E85",
+    "id": "4100009",
+    "valeur": 1.949,
+    "mediane": 0.858,
+    "maj": "2026-11-27 19:20:37"
+   },
+   {
+    "carburant": "E85",
+    "id": "77910001",
+    "valeur": 1.99,
+    "mediane": 0.858,
+    "maj": "2026-06-01 07:24:44"
+   },
+   {
+    "carburant": "E85",
+    "id": "85560001",
+    "valeur": 1.99,
+    "mediane": 0.858,
+    "maj": "2026-10-10 07:35:03"
+   },
+   {
+    "carburant": "E85",
+    "id": "65110003",
+    "valeur": 2.249,
+    "mediane": 0.858,
+    "maj": "2026-07-22 10:29:39"
+   },
+   {
+    "carburant": "Gazole",
+    "id": "75007003",
+    "valeur": 2.9,
+    "mediane": 1.919,
+    "maj": "2026-09-15 21:46:47"
+   }
+  ],
+  "prix_de_plus_d_un_an": 1,
+  "ruptures": [
+   {
+    "type": "definitive",
+    "noeuds": 19483,
+    "stations": 8196,
+    "avec_fin": 0,
+    "plus_ancienne": "2015-02-18 00:00:00",
+    "plus_recente": "2026-12-31 10:35:28",
+    "ouvertes_plus_30_jours": 19273,
+    "avec_prix_simultane": 0,
+    "ouvertes_avec_prix": 0
+   },
+   {
+    "type": "non précisé",
+    "noeuds": 1010,
+    "stations": 728,
+    "avec_fin": 0,
+    "plus_ancienne": "0216-03-02 00:00:00",
+    "plus_recente": "2017-08-17 13:00:00",
+    "ouvertes_plus_30_jours": 1010,
+    "avec_prix_simultane": 0,
+    "ouvertes_avec_prix": 0
+   },
+   {
+    "type": "temporaire",
+    "noeuds": 2686,
+    "stations": 1638,
+    "avec_fin": 0,
+    "plus_ancienne": "2017-08-31 11:25:34",
+    "plus_recente": "2026-12-31 11:36:05",
+    "ouvertes_plus_30_jours": 1849,
+    "avec_prix_simultane": 2,
+    "ouvertes_avec_prix": 2
+   }
+  ],
+  "fermetures": []
+ },
+ "quotidien": {
+  "grain": "noeud pdv (station) ; prix : station x carburant ; rupture : station x carburant x début",
+  "stations": {
+   "lignes": 9965,
+   "cles": 9965,
+   "sans_coordonnees": 7,
+   "lat_min": 41.391,
+   "lat_max": 51.06257,
+   "lon_min": -4.723,
+   "lon_max": 9.547,
+   "autoroute": 442,
+   "route": 9523,
+   "sans_noeud_horaires": 1321,
+   "automate_24_24": 5962,
+   "stations_de_test": 1
+  },
+  "stations_sans_aucun_prix": 287,
+  "prix": [
+   {
+    "carburant_id": "1",
+    "carburant": "Gazole",
+    "prix": 9627,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.53,
+    "p01": 1.832,
+    "mediane": 1.921,
+    "p99": 2.259,
+    "max": 2.9,
+    "plus_ancien": "2014-01-09 14:00:00",
+    "plus_recent": "2026-12-30 23:59:00"
+   },
+   {
+    "carburant_id": "2",
+    "carburant": "SP95",
+    "prix": 2834,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.169,
+    "p01": 1.869,
+    "mediane": 1.965,
+    "p99": 2.199,
+    "max": 2.71,
+    "plus_ancien": "2009-04-17 17:45:00",
+    "plus_recent": "2026-12-30 23:50:00"
+   },
+   {
+    "carburant_id": "3",
+    "carburant": "E85",
+    "prix": 4009,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 0.699,
+    "p01": 0.749,
+    "mediane": 0.858,
+    "p99": 1.09,
+    "max": 2.249,
+    "plus_ancien": "2009-11-12 16:02:11",
+    "plus_recent": "2026-12-30 23:59:00"
+   },
+   {
+    "carburant_id": "4",
+    "carburant": "GPLc",
+    "prix": 1300,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 0.6,
+    "p01": 0.949,
+    "mediane": 1.079,
+    "p99": 1.35,
+    "max": 1.99,
+    "plus_ancien": "2012-03-13 18:42:37",
+    "plus_recent": "2026-12-30 23:59:00"
+   },
+   {
+    "carburant_id": "5",
+    "carburant": "E10",
+    "prix": 7672,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.765,
+    "p01": 1.808,
+    "mediane": 1.896,
+    "p99": 2.129,
+    "max": 2.59,
+    "plus_ancien": "2025-08-04 10:22:45",
+    "plus_recent": "2026-12-30 23:59:00"
+   },
+   {
+    "carburant_id": "6",
+    "carburant": "SP98",
+    "prix": 7880,
+    "valeur_vide": 0,
+    "maj_vide": 0,
+    "min": 1.569,
+    "p01": 1.915,
+    "mediane": 1.99,
+    "p99": 2.299,
+    "max": 2.88,
+    "plus_ancien": "2015-11-04 15:49:10",
+    "plus_recent": "2026-12-30 23:59:00"
+   }
+  ],
+  "doublons_station_carburant": [
+   {
+    "id": "95470008",
+    "carburant": "E10",
+    "n": 2,
+    "valeurs_distinctes": 1
+   },
+   {
+    "id": "95470008",
+    "carburant": "Gazole",
+    "n": 2,
+    "valeurs_distinctes": 1
+   },
+   {
+    "id": "95470008",
+    "carburant": "SP98",
+    "n": 2,
+    "valeurs_distinctes": 1
+   }
+  ],
+  "prix_eloignes_de_la_mediane": [
+   {
+    "carburant": "E85",
+    "id": "99999001",
+    "valeur": 1.399,
+    "mediane": 0.858,
+    "maj": "2015-11-04 16:30:27"
+   },
+   {
+    "carburant": "E85",
+    "id": "67600004",
+    "valeur": 1.422,
+    "mediane": 0.858,
+    "maj": "2021-01-18 09:51:49"
+   },
+   {
+    "carburant": "E85",
+    "id": "1430003",
+    "valeur": 1.5,
+    "mediane": 0.858,
+    "maj": "2009-11-12 16:02:11"
+   },
+   {
+    "carburant": "E85",
+    "id": "27201001",
+    "valeur": 1.885,
+    "mediane": 0.858,
+    "maj": "2026-12-28 08:45:00"
+   },
+   {
+    "carburant": "E85",
+    "id": "2210002",
+    "valeur": 1.889,
+    "mediane": 0.858,
+    "maj": "2026-12-30 13:15:12"
+   },
+   {
+    "carburant": "E85",
+    "id": "5200009",
+    "valeur": 1.89,
+    "mediane": 0.858,
+    "maj": "2026-12-30 08:54:21"
+   },
+   {
+    "carburant": "E85",
+    "id": "13011022",
+    "valeur": 1.899,
+    "mediane": 0.858,
+    "maj": "2026-12-27 23:59:00"
+   },
+   {
+    "carburant": "E85",
+    "id": "56300004",
+    "valeur": 1.899,
+    "mediane": 0.858,
+    "maj": "2026-12-30 17:30:32"
+   },
+   {
+    "carburant": "E85",
+    "id": "4100009",
+    "valeur": 1.949,
+    "mediane": 0.858,
+    "maj": "2026-11-27 19:20:37"
+   },
+   {
+    "carburant": "E85",
+    "id": "77910001",
+    "valeur": 1.99,
+    "mediane": 0.858,
+    "maj": "2026-06-01 07:24:44"
+   },
+   {
+    "carburant": "E85",
+    "id": "85560001",
+    "valeur": 1.99,
+    "mediane": 0.858,
+    "maj": "2026-10-10 07:35:03"
+   },
+   {
+    "carburant": "E85",
+    "id": "65110003",
+    "valeur": 2.249,
+    "mediane": 0.858,
+    "maj": "2026-07-22 10:29:39"
+   },
+   {
+    "carburant": "GPLc",
+    "id": "99999001",
+    "valeur": 0.6,
+    "mediane": 1.079,
+    "maj": "2013-12-19 17:13:21"
+   },
+   {
+    "carburant": "GPLc",
+    "id": "79100006",
+    "valeur": 1.99,
+    "mediane": 1.079,
+    "maj": "2026-12-30 21:49:11"
+   },
+   {
+    "carburant": "Gazole",
+    "id": "75007003",
+    "valeur": 2.9,
+    "mediane": 1.921,
+    "maj": "2026-09-15 21:46:47"
+   },
+   {
+    "carburant": "SP95",
+    "id": "91080001",
+    "valeur": 1.169,
+    "mediane": 1.965,
+    "maj": "2009-04-17 17:45:00"
+   }
+  ],
+  "prix_de_plus_d_un_an": 9,
+  "ruptures": [
+   {
+    "type": "definitive",
+    "noeuds": 19692,
+    "stations": 8262,
+    "avec_fin": 11,
+    "plus_ancienne": "2015-02-18T00:00:00",
+    "plus_recente": "2026-12-30T16:54:27",
+    "ouvertes_plus_30_jours": 19465,
+    "avec_prix_simultane": 11,
+    "ouvertes_avec_prix": 2
+   },
+   {
+    "type": "non précisé",
+    "noeuds": 1025,
+    "stations": 736,
+    "avec_fin": 2,
+    "plus_ancienne": "0216-03-02T00:00:00",
+    "plus_recente": "2017-08-17T13:00:00",
+    "ouvertes_plus_30_jours": 1023,
+    "avec_prix_simultane": 2,
+    "ouvertes_avec_prix": 2
+   },
+   {
+    "type": "temporaire",
+    "noeuds": 3489,
+    "stations": 1915,
+    "avec_fin": 520,
+    "plus_ancienne": "2017-08-31T11:25:34",
+    "plus_recente": "2026-12-30T23:52:55",
+    "ouvertes_plus_30_jours": 1956,
+    "avec_prix_simultane": 267,
+    "ouvertes_avec_prix": 0
+   }
+  ],
+  "fermetures": [
+   {
+    "type": "D",
+    "noeuds": 3,
+    "stations": 3,
+    "avec_fin": 0,
+    "stations_encore_fermees": 3,
+    "debut_a_venir": 0,
+    "plus_ancienne": "2026-12-30 00:00:00"
+   },
+   {
+    "type": "T",
+    "noeuds": 62,
+    "stations": 59,
+    "avec_fin": 21,
+    "stations_encore_fermees": 55,
+    "debut_a_venir": 0,
+    "plus_ancienne": "2009-02-01 00:00:00"
+   }
+  ]
+ },
+ "fermees_mais_dans_instantane": [
+  {
+   "id": "11100017",
+   "type": "T",
+   "debut": "2026-12-19 00:00:00",
+   "fin": "2027-01-01 00:00:00",
+   "prix_instantane": 2
+  },
+  {
+   "id": "18350003",
+   "type": "T",
+   "debut": "2026-12-20 00:00:00",
+   "fin": "2027-01-04 00:00:00",
+   "prix_instantane": 1
+  },
+  {
+   "id": "33240014",
+   "type": "T",
+   "debut": "2026-11-02 00:00:00",
+   "fin": "2027-01-16 00:00:00",
+   "prix_instantane": 0
+  }
+ ],
+ "ruptures_temporaires_par_carburant": [
+  {
+   "carburant": "GPLc",
+   "ruptures": 714,
+   "plus_30_jours": 477,
+   "pct_des_points_proposant": 34.9
+  },
+  {
+   "carburant": "SP95",
+   "ruptures": 649,
+   "plus_30_jours": 574,
+   "pct_des_points_proposant": 18.6
+  },
+  {
+   "carburant": "SP98",
+   "ruptures": 427,
+   "plus_30_jours": 184,
+   "pct_des_points_proposant": 5.1
+  },
+  {
+   "carburant": "E85",
+   "ruptures": 412,
+   "plus_30_jours": 367,
+   "pct_des_points_proposant": 9.3
+  },
+  {
+   "carburant": "E10",
+   "ruptures": 331,
+   "plus_30_jours": 151,
+   "pct_des_points_proposant": 4.1
+  },
+  {
+   "carburant": "Gazole",
+   "ruptures": 153,
+   "plus_30_jours": 96,
+   "pct_des_points_proposant": 1.6
+  }
+ ],
+ "jointure_stations": {
+  "communes": 9844,
+  "instantane_seul": 2,
+  "quotidien_seul": 121,
+  "quotidien_seul_avec_fermeture": 58
+ },
+ "accord_flux": [
+  {
+   "carburant": "Gazole",
+   "communs": 9620,
+   "instantane_seul": 36,
+   "quotidien_seul": 6,
+   "meme_horodatage": 6373,
+   "meme_horodatage_meme_prix": 6373,
+   "mis_a_jour_depuis": 3247,
+   "redeclare_sans_changement": 896,
+   "instantane_plus_ancien": 0,
+   "ecart_median_si_change": 0.014
+  },
+  {
+   "carburant": "SP98",
+   "communs": 7849,
+   "instantane_seul": 107,
+   "quotidien_seul": 30,
+   "meme_horodatage": 5391,
+   "meme_horodatage_meme_prix": 5391,
+   "mis_a_jour_depuis": 2458,
+   "redeclare_sans_changement": 1264,
+   "instantane_plus_ancien": 0,
+   "ecart_median_si_change": 0.009
+  },
+  {
+   "carburant": "E10",
+   "communs": 7641,
+   "instantane_seul": 91,
+   "quotidien_seul": 30,
+   "meme_horodatage": 4882,
+   "meme_horodatage_meme_prix": 4882,
+   "mis_a_jour_depuis": 2759,
+   "redeclare_sans_changement": 1047,
+   "instantane_plus_ancien": 0,
+   "ecart_median_si_change": 0.008
+  },
+  {
+   "carburant": "E85",
+   "communs": 3999,
+   "instantane_seul": 18,
+   "quotidien_seul": 10,
+   "meme_horodatage": 2700,
+   "meme_horodatage_meme_prix": 2700,
+   "mis_a_jour_depuis": 1299,
+   "redeclare_sans_changement": 1209,
+   "instantane_plus_ancien": 0,
+   "ecart_median_si_change": 0.007
+  },
+  {
+   "carburant": "SP95",
+   "communs": 2826,
+   "instantane_seul": 9,
+   "quotidien_seul": 8,
+   "meme_horodatage": 2361,
+   "meme_horodatage_meme_prix": 2361,
+   "mis_a_jour_depuis": 465,
+   "redeclare_sans_changement": 177,
+   "instantane_plus_ancien": 0,
+   "ecart_median_si_change": 0.01
+  },
+  {
+   "carburant": "GPLc",
+   "communs": 1294,
+   "instantane_seul": 36,
+   "quotidien_seul": 6,
+   "meme_horodatage": 963,
+   "meme_horodatage_meme_prix": 963,
+   "mis_a_jour_depuis": 331,
+   "redeclare_sans_changement": 305,
+   "instantane_plus_ancien": 0,
+   "ecart_median_si_change": 0.011
+  }
+ ],
+ "portail": {
+  "schema_instantane": [
+   {
+    "colonne": "id",
+    "type": "BIGINT"
+   },
+   {
+    "colonne": "latitude",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "longitude",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "cp",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "pop",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "adresse",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "ville",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "horaires",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "services",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "prix",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "rupture",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "geom",
+    "type": "GEOMETRY('OGC:CRS84')"
+   },
+   {
+    "colonne": "gazole_maj",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "gazole_prix",
+    "type": "DOUBLE"
+   },
+   {
+    "colonne": "sp95_maj",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "sp95_prix",
+    "type": "DOUBLE"
+   },
+   {
+    "colonne": "e85_maj",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "e85_prix",
+    "type": "DOUBLE"
+   },
+   {
+    "colonne": "gplc_maj",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "gplc_prix",
+    "type": "DOUBLE"
+   },
+   {
+    "colonne": "e10_maj",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "e10_prix",
+    "type": "DOUBLE"
+   },
+   {
+    "colonne": "sp98_maj",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "sp98_prix",
+    "type": "DOUBLE"
+   },
+   {
+    "colonne": "e10_rupture_debut",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "e10_rupture_type",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "sp98_rupture_debut",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "sp98_rupture_type",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "sp95_rupture_debut",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "sp95_rupture_type",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "e85_rupture_debut",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "e85_rupture_type",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "gplc_rupture_debut",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "gplc_rupture_type",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "gazole_rupture_debut",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "gazole_rupture_type",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "carburants_disponibles",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "carburants_indisponibles",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "carburants_rupture_temporaire",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "carburants_rupture_definitive",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "horaires_automate_24_24",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "services_service",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "departement",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "code_departement",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "region",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "code_region",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "horaires_jour",
+    "type": "VARCHAR"
+   }
+  ],
+  "schema_quotidien": [
+   {
+    "colonne": "cp",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "pop",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "adresse",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "ville",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "geom",
+    "type": "GEOMETRY('OGC:CRS84')"
+   },
+   {
+    "colonne": "prix_maj",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "prix_id",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "prix_valeur",
+    "type": "DOUBLE"
+   },
+   {
+    "colonne": "prix_nom",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "com_arm_code",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "reg_code",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "reg_name",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "dep_code",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "dep_name",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "com_arm_name",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "services_service",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "rupture_nom",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "rupture_debut",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "rupture_fin",
+    "type": "TIMESTAMP WITH TIME ZONE"
+   },
+   {
+    "colonne": "horaires_automate_24_24",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "horaires",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "rupture",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "id",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "fermeture",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "epci_code",
+    "type": "VARCHAR"
+   },
+   {
+    "colonne": "epci_name",
+    "type": "VARCHAR"
+   }
+  ],
+  "instantane": {
+   "lignes": 9846,
+   "stations": 9846,
+   "dernier_gazole_maj_etiquete_utc": "2026-12-31 11:09:45+00",
+   "gazole_meme_heure_murale_que_xml": 9488
+  },
+  "quotidien": {
+   "lignes": 76062,
+   "stations": 9965,
+   "noeuds_xml": 57593,
+   "lignes_avec_prix": 74668,
+   "prix_distincts": 33319,
+   "dernier_maj_etiquete_utc": "2026-12-30 23:59:00+00"
+  },
+  "quotidien_heure_murale_identique": {
+   "prix": 33319,
+   "identiques": 33319
+  },
+  "departement_incoherent": {
+   "stations": 9842,
+   "cp_different": 11
+  }
+ },
+ "nuances": {
+  "autres_voisines_gazole": {
+   "requete": "with recents as (\n  select p.id, p.valeur, s.pop, s.lat, s.lon from i_prix p join i_stations s using (id)\n  where p.carburant = 'Gazole' and s.pop = 'R' and p.maj >= timestamp '2026-12-31 11:40:36' - interval 7 day\n), voisins as (\n  select a.id, a.valeur as prix, b.valeur as prix_voisin, 2*6371.0088*asin(sqrt(pow(sin(radians(b.lat-a.lat)/2),2)\n         + cos(radians(a.lat))*cos(radians(b.lat))*pow(sin(radians(b.lon-a.lon)/2),2))) as km\n  from recents a join recents b on a.id <> b.id and abs(a.lat - b.lat) <= 0.0905 and abs(a.lon - b.lon) <= 0.15\n), par_station as (\n  select id, bool_or(prix > prix_voisin) as moins_chere, arg_min(40*(prix - prix_voisin) - 2*km*0.20, (prix_voisin, km)) as solde_de_la_moins_chere,\n         max(40*(prix - prix_voisin) - 2*km*0.20) filter (where prix > prix_voisin) as meilleur_solde\n  from voisins where km <= 10 group by id\n)\nselect count(*) as avec_voisine, count(*) filter (where moins_chere) as avec_voisine_moins_chere,\n       count(*) filter (where moins_chere and solde_de_la_moins_chere < 0) as la_moins_chere_fait_perdre,\n       count(*) filter (where moins_chere and solde_de_la_moins_chere < 0 and meilleur_solde > 0) as dont_une_autre_reste_rentable,\n       count(*) filter (where moins_chere and meilleur_solde <= 0) as aucune_rentable\nfrom par_station",
+   "avec_voisine": 6352,
+   "avec_voisine_moins_chere": 5001,
+   "la_moins_chere_fait_perdre": 2489,
+   "dont_une_autre_reste_rentable": 372,
+   "aucune_rentable": 2117
+  },
+  "autoroute_face_aux_stations_proches": {
+   "requete": "with recents as (\n  select p.id, p.valeur, s.pop, s.lat, s.lon from i_prix p join i_stations s using (id) where p.carburant = 'Gazole' and p.maj >= timestamp '2026-12-31 11:40:36' - interval 7 day\n), voisins as (\n  select a.id, a.valeur as prix, b.valeur as prix_voisin, 2*6371.0088*asin(sqrt(pow(sin(radians(b.lat-a.lat)/2),2)\n         + cos(radians(a.lat))*cos(radians(b.lat))*pow(sin(radians(b.lon-a.lon)/2),2))) as km\n  from recents a join recents b on a.pop = 'A' and b.pop = 'R' and abs(a.lat - b.lat) <= 0.0905 and abs(a.lon - b.lon) <= 0.15\n), ecarts as (select id, any_value(prix) - median(prix_voisin) as ecart from voisins where km <= 10 group by id)\nselect count(*) as stations_autoroute, round(40*median(ecart), 2) as ecart_median_40_litres_eur, round(40*median(ecart)/0.20, 1) as seuil_km_a_020 from ecarts",
+   "stations_autoroute": 372,
+   "ecart_median_40_litres_eur": 7.16,
+   "seuil_km_a_020": 35.8
+  }
+ },
+ "constats": [
+  {
+   "titre": "La station la moins chère à 10 km fait souvent perdre de l'argent",
+   "denominateur": "stations hors autoroute, prix de 7 jours au plus, ayant au moins une voisine moins chère à 10 km ou moins",
+   "requete": "with recents as (\n  select p.id, p.carburant, p.valeur, s.lat, s.lon\n  from i_prix p join i_stations s using (id)\n  where s.pop = 'R' and p.carburant in ('Gazole', 'E10') and p.maj >= timestamp '2026-12-31 11:40:36' - interval 7 day\n), voisins as (\n  select a.id, a.carburant, a.valeur as prix, b.valeur as prix_voisin, 2*6371.0088*asin(sqrt(pow(sin(radians(b.lat-a.lat)/2),2)\n         + cos(radians(a.lat))*cos(radians(b.lat))*pow(sin(radians(b.lon-a.lon)/2),2))) as km\n  from recents a join recents b on a.carburant = b.carburant and a.id <> b.id\n   and abs(a.lat - b.lat) <= 0.0905 and abs(a.lon - b.lon) <= 0.15\n), moins_cher as (  -- la voisine la moins chère à 10 km ou moins ; à prix égal, la plus proche\n  select id, carburant, any_value(prix) as prix, min(prix_voisin) as prix_voisin, arg_min(km, (prix_voisin, km)) as km\n  from voisins where km <= 10 group by id, carburant\n)\nselect carburant, 40 as litres, 0.20 as euros_par_km, count(*) as stations_avec_voisine,\n       count(*) filter (where prix > prix_voisin) as avec_voisine_moins_chere,\n       count(*) filter (where prix > prix_voisin and 40*(prix - prix_voisin) < 2*km*0.20) as detour_perdant_meme_en_ligne_droite,\n       round(100.0 * detour_perdant_meme_en_ligne_droite / avec_voisine_moins_chere, 1) as pct_perdant,\n       round(median(40*(prix - prix_voisin)) filter (where prix > prix_voisin), 2) as gain_brut_median_eur\nfrom moins_cher group by carburant order by carburant",
+   "resultat": [
+    {
+     "carburant": "E10",
+     "litres": 40,
+     "euros_par_km": 0.2,
+     "stations_avec_voisine": 5229,
+     "avec_voisine_moins_chere": 4122,
+     "detour_perdant_meme_en_ligne_droite": 2368,
+     "pct_perdant": 57.4,
+     "gain_brut_median_eur": 1.4
+    },
+    {
+     "carburant": "Gazole",
+     "litres": 40,
+     "euros_par_km": 0.2,
+     "stations_avec_voisine": 6352,
+     "avec_voisine_moins_chere": 5001,
+     "detour_perdant_meme_en_ligne_droite": 2489,
+     "pct_perdant": 49.8,
+     "gain_brut_median_eur": 1.72
+    },
+    {
+     "carburant": "E10",
+     "litres": 40,
+     "euros_par_km": 0.1,
+     "stations_avec_voisine": 5229,
+     "avec_voisine_moins_chere": 4122,
+     "detour_perdant_meme_en_ligne_droite": 1402,
+     "pct_perdant": 34.0,
+     "gain_brut_median_eur": 1.4
+    },
+    {
+     "carburant": "Gazole",
+     "litres": 40,
+     "euros_par_km": 0.1,
+     "stations_avec_voisine": 6352,
+     "avec_voisine_moins_chere": 5001,
+     "detour_perdant_meme_en_ligne_droite": 1467,
+     "pct_perdant": 29.3,
+     "gain_brut_median_eur": 1.72
+    },
+    {
+     "carburant": "E10",
+     "litres": 60,
+     "euros_par_km": 0.2,
+     "stations_avec_voisine": 5229,
+     "avec_voisine_moins_chere": 4122,
+     "detour_perdant_meme_en_ligne_droite": 1827,
+     "pct_perdant": 44.3,
+     "gain_brut_median_eur": 2.1
+    },
+    {
+     "carburant": "Gazole",
+     "litres": 60,
+     "euros_par_km": 0.2,
+     "stations_avec_voisine": 6352,
+     "avec_voisine_moins_chere": 5001,
+     "detour_perdant_meme_en_ligne_droite": 1889,
+     "pct_perdant": 37.8,
+     "gain_brut_median_eur": 2.58
+    }
+   ]
+  },
+  {
+   "titre": "L'autoroute coûte plus cher : l'écart finance un long détour",
+   "denominateur": "tous les prix du flux instantané, par carburant et type de voie",
+   "requete": "select carburant, count(*) filter (where pop = 'A') as stations_autoroute, count(*) filter (where pop = 'R') as stations_route,\n       round(median(valeur) filter (where pop = 'A'), 3) as mediane_autoroute, round(median(valeur) filter (where pop = 'R'), 3) as mediane_route,\n       round(mediane_autoroute - mediane_route, 3) as ecart_eur_litre, round(40 * ecart_eur_litre, 2) as ecart_40_litres_eur,\n       round(40 * ecart_eur_litre / 0.20, 1) as seuil_km_a_020\nfrom i_prix join i_stations using (id) group by carburant having stations_autoroute >= 30 order by carburant",
+   "resultat": [
+    {
+     "carburant": "E10",
+     "stations_autoroute": 426,
+     "stations_route": 7306,
+     "mediane_autoroute": 2.014,
+     "mediane_route": 1.89,
+     "ecart_eur_litre": 0.124,
+     "ecart_40_litres_eur": 4.96,
+     "seuil_km_a_020": 24.8
+    },
+    {
+     "carburant": "E85",
+     "stations_autoroute": 216,
+     "stations_route": 3801,
+     "mediane_autoroute": 1.019,
+     "mediane_route": 0.849,
+     "ecart_eur_litre": 0.17,
+     "ecart_40_litres_eur": 6.8,
+     "seuil_km_a_020": 34.0
+    },
+    {
+     "carburant": "GPLc",
+     "stations_autoroute": 268,
+     "stations_route": 1062,
+     "mediane_autoroute": 1.159,
+     "mediane_route": 1.062,
+     "ecart_eur_litre": 0.097,
+     "ecart_40_litres_eur": 3.88,
+     "seuil_km_a_020": 19.4
+    },
+    {
+     "carburant": "Gazole",
+     "stations_autoroute": 432,
+     "stations_route": 9224,
+     "mediane_autoroute": 2.118,
+     "mediane_route": 1.918,
+     "ecart_eur_litre": 0.2,
+     "ecart_40_litres_eur": 8.0,
+     "seuil_km_a_020": 40.0
+    },
+    {
+     "carburant": "SP98",
+     "stations_autoroute": 422,
+     "stations_route": 7534,
+     "mediane_autoroute": 2.126,
+     "mediane_route": 1.99,
+     "ecart_eur_litre": 0.136,
+     "ecart_40_litres_eur": 5.44,
+     "seuil_km_a_020": 27.2
+    }
+   ]
+  },
+  {
+   "titre": "Beaucoup de prix affichés n'ont pas été redéclarés depuis plusieurs jours",
+   "denominateur": "tous les prix du flux instantané, par carburant",
+   "requete": "select carburant, count(*) as prix, round(median(epoch(timestamp '2026-12-31 11:40:36' - maj)) / 3600, 1) as age_median_h,\n       round(100.0 * avg((maj < timestamp '2026-12-31 11:40:36' - interval 1 day)::int), 1) as pct_plus_1_jour,\n       round(100.0 * avg((maj < timestamp '2026-12-31 11:40:36' - interval 7 day)::int), 1) as pct_plus_7_jours,\n       round(100.0 * avg((maj < timestamp '2026-12-31 11:40:36' - interval 30 day)::int), 1) as pct_plus_30_jours\nfrom i_prix group by carburant order by prix desc",
+   "resultat": [
+    {
+     "carburant": "Gazole",
+     "prix": 9656,
+     "age_median_h": 30.8,
+     "pct_plus_1_jour": 60.3,
+     "pct_plus_7_jours": 25.8,
+     "pct_plus_30_jours": 1.3
+    },
+    {
+     "carburant": "SP98",
+     "prix": 7956,
+     "age_median_h": 48.0,
+     "pct_plus_1_jour": 62.4,
+     "pct_plus_7_jours": 30.3,
+     "pct_plus_30_jours": 3.6
+    },
+    {
+     "carburant": "E10",
+     "prix": 7732,
+     "age_median_h": 27.4,
+     "pct_plus_1_jour": 57.2,
+     "pct_plus_7_jours": 22.1,
+     "pct_plus_30_jours": 1.7
+    },
+    {
+     "carburant": "E85",
+     "prix": 4017,
+     "age_median_h": 77.4,
+     "pct_plus_1_jour": 63.3,
+     "pct_plus_7_jours": 47.4,
+     "pct_plus_30_jours": 10.1
+    },
+    {
+     "carburant": "SP95",
+     "prix": 2835,
+     "age_median_h": 167.6,
+     "pct_plus_1_jour": 80.1,
+     "pct_plus_7_jours": 49.8,
+     "pct_plus_30_jours": 7.8
+    },
+    {
+     "carburant": "GPLc",
+     "prix": 1330,
+     "age_median_h": 157.8,
+     "pct_plus_1_jour": 66.6,
+     "pct_plus_7_jours": 49.6,
+     "pct_plus_30_jours": 27.0
+    }
+   ]
+  }
+ ]
+}
