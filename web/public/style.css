@@ -89,7 +89,7 @@ a { color: inherit; text-underline-offset: .2em; }
 .total { text-align: right; margin-left: auto; }
 .total dt { font-weight: 700; color: inherit; }
 .total dd { font-size: 1.75rem; font-weight: 900; line-height: 1; letter-spacing: -.02em; white-space: nowrap; }
-.toll { margin-top: .6rem; font-weight: 700; color: var(--yellow); }
+.caution, .toll { margin-top: .6rem; font-weight: 700; color: var(--yellow); }
 .aside:not(:empty) { margin-top: .9rem; padding: .7rem 0 .2rem; border-top: 2px solid var(--yellow); }
 
 /* Route du seuil */
@@ -157,6 +157,7 @@ th, td { padding: .45rem .3rem .3rem; text-align: right; border-top: 1px solid #
 th:first-child { text-align: left; }
 thead th { border: 0; font-size: .875rem; color: var(--soft); vertical-align: bottom; }
 tbody th { font-weight: 400; }
+td { white-space: nowrap; }
 td:last-child { font-weight: 800; }
 .here > * { background: var(--deep); font-weight: 800; }
 
