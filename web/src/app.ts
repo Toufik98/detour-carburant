@@ -16,10 +16,12 @@ const cursor = $<HTMLInputElement>("curseur");
 const inputs = { km: $<HTMLInputElement>("km"), litres: $<HTMLInputElement>("litres"), perKm: $<HTMLInputElement>("cout") };
 const hand = { from: $<HTMLInputElement>("prix-depart"), to: $<HTMLInputElement>("prix-destination") };
 
-const state: view.State = {
+/** L'exemple daté et les réglages de départ : ce que montre l'adresse sans lien. */
+const initial = (): view.State => ({
   lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(example.now), live: false, stations: example.stations,
   from: example.stations[0]!.id, to: example.stations[1]!.id, typed: {}, fixed: null, scale: 0,
-};
+});
+const state = initial();
 const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null, cleared: false };
 let department = "26";
 /** Commune affichée dans la liste des départs. */
@@ -123,6 +125,7 @@ function renderTrip(opening?: HTMLDetailsElement): view.Model {
   cursor.value = String((m.km ?? 0) / 1000);
   cursor.disabled = inputs.km.disabled = !m.result;
   cursor.classList.toggle("typed", m.typed);
+  cursor.classList.toggle("unsure", view.unsettled(m));
   cursor.setAttribute("aria-valuetext", view.spoken(m));
   // Un autre trajet reprend le champ, même occupé ou mal rempli.
   const changed = shownPair !== (shownPair = view.pairKey(state));
@@ -306,7 +309,7 @@ function leaveLink(): void {
   source.notice = null;
   source.cleared = false;
   if (!state.live) state.now = Date.parse(example.now);
-  if (location.hash.includes("f=")) history.replaceState(null, "", location.pathname);
+  if (location.hash.includes("f=")) history.replaceState(history.state, "", location.pathname);
 }
 
 function useDefault(): void {
@@ -315,7 +318,11 @@ function useDefault(): void {
   propose();
 }
 
+/** Marque du trajet affiché, gardée par le navigateur avec chaque adresse visitée : voir travel. */
+let shown = 0;
 async function start(): Promise<boolean> {
+  shown = Math.random();
+  history.replaceState({ shown }, "");
   const read = decode(location.hash);
   shared = read === "broken" ? null : read;
   source.notice = read === "broken" ? t.broken : null;
@@ -323,8 +330,18 @@ async function start(): Promise<boolean> {
   const left = Object.keys(state.typed);
   state.fixed = linked = null;
   state.scale = 0;
+  clearHand();
+  if (!shared) {
+    // Comme à l'ouverture de la page : rien ne reste du trajet d'avant, même si l'API ne répond plus.
+    Object.assign(state, initial());
+    source.fileTime = example.now;
+    town = null;
+    picked = aimed = home = false;
+    if (left.some((old) => old !== view.pairKey(state))) source.cleared = unsaid = true;
+    writeSettings();
+    return load("26", useDefault);
+  }
   if (!state.live) state.now = Date.parse(example.now);
-  if (!shared) return load("26", useDefault);
   const link = shared;
   Object.assign(state, { fuel: link.fuel, litres: link.litres, perKm: link.perKm, from: link.from, to: link.to });
   aimed = true;
@@ -576,9 +593,15 @@ $("copier").addEventListener("click", async () => {
     field.select();
   }
 });
-addEventListener("hashchange", () => {
-  if (location.hash.includes("f=")) void start();
-});
+/** Lien ouvert dans la page, ou adresse précédente ou suivante : le trajet suit l'adresse. Une ancre de la page garde le trajet affiché. */
+function travel(): void {
+  const mark = (history.state as { shown?: number } | null)?.shown;
+  if (mark === shown) return;
+  if (mark === undefined && !location.hash.includes("f=")) history.replaceState({ shown }, "");
+  else void start();
+}
+addEventListener("popstate", travel);
+addEventListener("hashchange", travel);
 
 for (const fieldset of document.querySelectorAll("fieldset")) fieldset.disabled = false;
 search.disabled = false;
