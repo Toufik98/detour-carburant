@@ -19,8 +19,9 @@ docker compose up -d --wait
 get() { curl -fsS --retry 5 --retry-connrefused --retry-delay 1 "http://127.0.0.1:${PORT}/projects/detour-carburant$1"; }
 job() { docker compose run --rm -T -e SOURCE_URL=sample detour-carburant-job-import "$@"; }
 
-get / | grep -q 'Rentable sous 7,8'
-get /en/ | grep -q 'Worth it under 7.8'
+# Sans -q : grep fermerait le tube avant la fin de la page, et curl échouerait.
+get / | grep 'Rentable sous 7,8' >/dev/null
+get /en/ | grep 'Worth it under 7.8' >/dev/null
 if get /absent.js 2>/dev/null; then echo "Un fichier absent doit répondre 404" >&2; exit 1; fi
 get /health | grep -q "\"version\":\"$TAG\",\"data\":null"
 get /api/openapi.json | grep -q '"openapi"'

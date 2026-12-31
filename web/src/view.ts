@@ -168,7 +168,7 @@ export function kmNote(m: Model): string {
   if (!m.result) return "";
   if (m.km === null) return t.typeKm;
   if (!m.typed) return t.minimum;
-  return m.straight !== null && m.km < m.straight ? t.onTheWay : t.straight;
+  return m.straight !== null && m.km < m.straight ? t.onTheWay : t.ownKm;
 }
 
 /** La moins chère quand elle n'est pas la mieux classée, ou la mieux classée quand on regarde une autre station. */

@@ -238,6 +238,7 @@ test("D16 et D17, la moins chère fait perdre, la saisie change le rang", async 
 
   await page.getByLabel("Kilomètres en plus, aller-retour").fill("12");
   await expect(verdict(page)).toHaveText("Vous perdez 0,56 €");
+  await expect(page.locator("#note-km")).toHaveText("Vos kilomètres, pour cette station seulement.");
   await expect(page.locator("#calcul")).not.toContainText("Au mieux");
   await expect(row(page, 1)).toContainText("Les Chabanneries");
   await expect(row(page, 1)).toContainText(/3,8\s+km au minimum/);
