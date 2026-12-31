@@ -30,7 +30,8 @@ async function serve(page: Page, code: string, change: (s: Station) => Station =
 async function choose(page: Page, search: string): Promise<void> {
   await page.getByLabel("Commune ou code postal").fill(search);
   await page.locator("#resultats button").first().click();
-  await expect(page.locator("#depart")).toBeFocused();
+  // Le verdict s'il y en a un, sinon le choix d'une station.
+  await expect(page.locator("#verdict:focus, #depart:focus")).toHaveCount(1);
 }
 const row = (page: Page, position: number) => page.locator("#liste .way").nth(position - 1);
 const verdict = (page: Page) => page.locator("#verdict");
@@ -215,8 +216,10 @@ test("lien : prix vus différents, station disparue, lien abîmé", async ({ pag
   await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
   await open(page, LINK.replace("t=26000014", "t=26000099"));
   await page.reload();
-  await expect(page.locator("#etat")).toContainText("Une station de ce lien n'est plus dans le fichier.");
-  await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
+  await expect(page.locator("#etat")).toContainText("Une station de ce lien n'est plus dans le fichier. Les prix partagés restent affichés ; vous pouvez en choisir une autre.");
+  await expect(verdict(page)).toHaveText("Aucun détour utile : station absente du fichier actuel");
+  await expect(page.locator(".totem-to")).toContainText("Déclaré le 31 déc. à 00:01");
+  await expect(page.locator("#calcul")).toBeEmpty();
   await open(page, "#f=26000013&t=x");
   await page.reload();
   await expect(page.locator("#etat")).toContainText("Ce lien est incomplet : voici le cas de départ.");
@@ -278,7 +281,7 @@ test("D15, clavier seul à 360 px", async ({ page }) => {
   await page.keyboard.type("bourg les val");
   await expect(page.locator("#resultats button")).toHaveCount(1);
   await page.keyboard.press("Enter");
-  await expect(page.locator("#depart")).toBeFocused();
+  await expect(verdict(page)).toBeFocused();
   await press("Tab", ".way");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
@@ -409,6 +412,18 @@ test("G1, aucune promesse vers une station fermée ou en rupture", async ({ page
   await page.goto("about:blank");
   await open(page, from("11100017", "11100099"));
   await expect(verdict(page)).toHaveText("Départ à changer : fermeture annoncée jusqu'au 1er janvier 2027");
+  // Prix qui n'est plus communiqué, d'un côté puis de l'autre, avec un lien puis sans prix partagés.
+  for (const [id, text] of [["26000014", "Aucun détour utile : prix non communiqué"], ["26000013", "Départ à changer : prix non communiqué"]] as const) {
+    await serve(page, "26", (s) => s.id === id ? { ...s, fuels: { ...s.fuels, Gazole: { status: "unknown" } } } : s);
+    for (const link of [LINK, from("26000013", "26000014")]) {
+      await page.goto("about:blank");
+      await open(page, link);
+      await expect(verdict(page)).toHaveText(text);
+    }
+  }
+  await page.goto("about:blank");
+  await open(page, LINK.replace("f=26000013", "f=26000099"));
+  await expect(verdict(page)).toHaveText("Départ à changer : station absente du fichier actuel");
   // Rupture survenue depuis l'envoi du lien, puis lien sans prix.
   await serve(page, "26", (s) => s.id === "26000014" ? { ...s, fuels: { ...s.fuels, Gazole: { status: "shortage", since: "2026-12-31T08:14:20+01:00" } } } : s);
   for (const link of [LINK, from("26000013", "26000014")]) {
@@ -559,10 +574,49 @@ test("M1, un lien ne déplace pas la page en se chargeant", async ({ page }) => 
   }
 });
 
-test("M2, le verdict est annoncé après le choix d'une commune", async ({ page }) => {
+test("M2, le verdict est annoncé et visible après le choix d'une commune", async ({ page }) => {
+  for (const [width, motion] of [[360, "no-preference"], [360, "reduce"], [1440, "no-preference"]] as const) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.emulateMedia({ reducedMotion: motion });
+    await page.goto("about:blank");
+    await open(page);
+    await choose(page, "06670");
+    await expect(page.locator("#annonce")).toContainText("Aucune station moins chère à 10 km, à vol d'oiseau.");
+    await expect(verdict(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".totem-from .price")).toBeInViewport({ ratio: 1 });
+    // En deux colonnes, rien ne bouge : le visiteur continue ses choix.
+    await expect(page.locator(width === 360 ? "#verdict" : "#depart")).toBeFocused();
+  }
+});
+
+test("l'annonce dit l'âge des prix, sans le répéter à chaque pas du curseur", async ({ page }) => {
+  await open(page, from("26000007", "26000005"));
+  await page.getByLabel("Litres").fill("50");
+  await expect(page.locator("#annonce")).toContainText("Départ : déclaré le 31 déc. à 07:31.");
+  await expect(page.locator("#annonce")).toContainText("Moins chère : déclaré le 24 déc. à 07:29. Prix déclaré il y a 7 jours. Vérifiez avant de partir");
+  await page.locator("#curseur").press("ArrowRight");
+  await expect(page.locator("#annonce")).not.toContainText("déclaré");
+});
+
+test("nuit du 31 décembre : l'année est écrite, l'accueil tient", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.clock.setFixedTime(new Date("2027-01-01T00:30:00+01:00"));
   await open(page);
-  await choose(page, "06670");
-  await expect(page.locator("#annonce")).toHaveText("Aucune station moins chère à 10 km, à vol d'oiseau.");
+  await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
+  await expect(page.locator(".totem-from")).toContainText("Déclaré le 31 déc. 2026 à 09:59");
+  await expect(row(page, 1).locator(".facts")).toContainText(/1,859\s€ du 31 déc\. 2026/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("le rang reste sur une ligne au-delà de 99", async ({ page }) => {
+  await open(page);
+  const lines = await page.locator("#liste .rank").first().evaluate((rank) => {
+    rank.textContent = "100";
+    const range = document.createRange();
+    range.selectNodeContents(rank);
+    return range.getClientRects().length;
+  });
+  expect(lines).toBe(1);
 });
 
 test("M3, trajet gratuit : aucune zone de perte", async ({ page }) => {
@@ -574,7 +628,7 @@ test("M3, trajet gratuit : aucune zone de perte", async ({ page }) => {
 test("M5 et M6, liens impossibles", async ({ page }) => {
   for (const [link, notice] of [[LINK.replace("d=2026-12-31T11:40", "d=2026-19-39T29:59"), "Ce lien est incomplet : voici le cas de départ."],
     [from("97000001", "26000014"), "Une station de ce lien n'est plus dans le fichier : le site l'a remplacée."],
-    [LINK.replace("f=26000013", "f=97000001"), "Une station de ce lien n'est plus dans le fichier. Le calcul est conservé"]] as const) {
+    [LINK.replace("f=26000013", "f=97000001"), "Une station de ce lien n'est plus dans le fichier. Les prix partagés restent affichés"]] as const) {
     await page.goto("about:blank");
     await open(page, link);
     await expect(page.locator("#etat")).toContainText(notice);
@@ -588,6 +642,10 @@ test("M7, texte seul à 200 % à 360 px", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   const cut = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".fuels label > span")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
   expect(cut).toEqual([]);
+  // Tableau ouvert : il défile dans son cadre, pas la page.
+  await page.locator(".figures summary").click();
+  await expect(page.locator("#tableau tr.here")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 
 test("M9, sans JavaScript, pas de bouton vers des champs inactifs", async ({ browser, baseURL }) => {

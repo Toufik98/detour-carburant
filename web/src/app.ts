@@ -76,9 +76,9 @@ function fill(id: string, rows: [id: string, html: string][]): void {
 }
 
 let announcement = 0;
-function announce(m: view.Model): void {
+function announce(text: string): void {
   clearTimeout(announcement);
-  announcement = window.setTimeout(() => { $("annonce").textContent = view.spoken(m); }, 600);
+  announcement = window.setTimeout(() => { $("annonce").textContent = text; }, 600);
 }
 
 const figures = document.querySelector<HTMLDetailsElement>(".figures")!;
@@ -127,7 +127,7 @@ function render(spoken = false): void {
   if (source.phase !== "loading") delete document.documentElement.dataset.link;
   $("manuel").hidden = source.phase !== "error";
   $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
-  if (spoken) announce(m);
+  if (spoken) announce(view.announced(m));
 }
 for (const details of [figures, more]) {
   // Écrit dès le clic : « toggle » n'arrive qu'après l'ouverture, qui montrerait un volet vide. Il reste utile aux autres façons d'ouvrir.
@@ -257,7 +257,7 @@ function writeSettings(): void {
 cursor.addEventListener("input", () => {
   state.typed[view.typedKey(state)] = Math.round(Number(cursor.value) * 1000);
   complain(inputs.km, null);
-  announce(renderTrip());
+  announce(view.spoken(renderTrip()));
 });
 function resetKm(): void {
   delete state.typed[view.typedKey(state)];
@@ -305,6 +305,13 @@ for (const input of Object.values(hand)) {
 $("formulaire").addEventListener("submit", (event) => event.preventDefault());
 
 // ------------------------------------------------------------------ choix
+const oneColumn = () => !matchMedia("(min-width: 68rem)").matches;
+/** Sur une colonne, la réponse est plus haut : y ramener le visiteur. Le défilement est animé par le style, sauf mouvement réduit. */
+function showAnswer(): void {
+  $("verdict").focus({ preventScroll: true });
+  $("reponse").scrollIntoView({ block: oneColumn() ? "start" : "nearest" });
+}
+
 document.addEventListener("click", (event) => {
   const button = (event.target as Element).closest<HTMLElement>("[data-to],[data-action]");
   if (!button) return;
@@ -327,12 +334,8 @@ document.addEventListener("click", (event) => {
     state.to = button.dataset.to;
     state.scale = 0;
     render(true);
-    // Sur une colonne, la réponse est plus haut : y ramener le visiteur. Sinon, ne bouger que si le bouton a disparu.
-    const column = !matchMedia("(min-width: 68rem)").matches;
-    if (column || document.activeElement === document.body) {
-      $("verdict").focus({ preventScroll: true });
-      $("reponse").scrollIntoView({ block: column ? "start" : "nearest" });
-    }
+    // En deux colonnes, ne bouger que si le bouton a disparu.
+    if (oneColumn() || document.activeElement === document.body) showAnswer();
   }
 });
 
@@ -397,7 +400,12 @@ function choosePlace(place: Place): void {
     state.from = first?.id ?? null;
     state.to = best();
   };
-  void load(place.department, choose, name).then((done) => (done ? $("depart") : retryButton())?.focus());
+  void load(place.department, choose, name).then((done) => {
+    if (!done) retryButton()?.focus();
+    // Sans station de départ, il n'y a pas de réponse à montrer : le choix se fait ici.
+    else if (state.from && oneColumn()) showAnswer();
+    else $("depart").focus();
+  });
 }
 search.addEventListener("input", () => void look());
 search.addEventListener("keydown", (event) => {
