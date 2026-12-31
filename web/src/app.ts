@@ -1,6 +1,6 @@
-import { defaultOrigin, type Fuel, invalid, proposed, rank, type Station } from "./detour.ts";
+import { defaultOrigin, distanceKm, type Fuel, invalid, proposed, rank, type Station, thousandths } from "./detour.ts";
 import { decode, encode, LIMITS, readNumber, type SeenPrice, type Shared } from "./link.ts";
-import { type Lang, plain, TEXT } from "./text.ts";
+import { kilometres, type Lang, plain, TEXT } from "./text.ts";
 import * as view from "./view.ts";
 
 interface Place { postcode: string; city: string; department: string; stations: number }
@@ -204,23 +204,34 @@ const best = () => {
 function setTown(station: Station | undefined): void {
   if (station) town = { postcode: station.postcode, key: fold(station.city) };
 }
+/** Arrivée à garder si le départ change. Sans départ valable, le site n'en propose pas : elle vient du visiteur ou de son lien. */
+function chosen(): string | null {
+  const from = state.stations.find((s) => s.id === state.from);
+  return from && !invalid(from, state.fuel, state.now) ? null : state.to;
+}
+function goTo(kept: string | null): void {
+  const to = state.stations.find((s) => s.id === kept);
+  state.to = to && to.id !== state.from && !invalid(to, state.fuel, state.now) ? to.id : best();
+}
 /** Départ choisi par le visiteur. */
 function chooseOrigin(id: string): void {
+  const kept = chosen();
   picked = true;
   state.from = id;
-  state.to = best();
+  goTo(kept);
   if (!here().some((s) => s.id === id)) setTown(state.stations.find((s) => s.id === id));
 }
 /** Départ choisi par le site dans la commune affichée, ou au plus près : la page dit alors pourquoi. */
-function propose(): void {
+function propose(kept: string | null = null): void {
   picked = false;
   const inside = here();
   const found = proposed(state.stations, inside, state.fuel, state.now, state.from);
   state.from = found?.id ?? null;
-  state.to = best();
+  goTo(kept);
   if (!inside[0] || (found && inside.includes(found))) return;
   const name = (s: Station) => `${view.escape(s.postcode)} <span class="town">${view.escape(s.city)}</span>`;
-  source.notice ??= found ? t.elsewhere(name(inside[0]), name(found)) : t.nowhere(name(inside[0]));
+  const km = found && Math.min(...inside.map((s) => distanceKm(s, found) ?? Infinity));
+  source.notice ??= found ? t.elsewhere(name(inside[0]), name(found), t.crow(kilometres(thousandths(km!), lang))) : t.nowhere(name(inside[0]));
 }
 
 function clearHand(): void {
@@ -373,9 +384,10 @@ document.addEventListener("click", (event) => {
 
 $("carburants").addEventListener("change", (event) => {
   leaveLink();
+  const kept = chosen();
   state.fuel = (event.target as HTMLInputElement).value as Fuel;
-  if (picked || !state.live) state.to = best();
-  else propose();
+  if (picked || !state.live) goTo(kept);
+  else propose(kept);
   state.scale = 0;
   render(true);
   $("carburants").querySelector<HTMLInputElement>(":checked")?.focus();
@@ -426,10 +438,11 @@ function choosePlace(place: Place): void {
   $("resultats").innerHTML = "";
   $("recherche-etat").textContent = "";
   leaveLink();
+  const kept = chosen();
   const choose = () => {
     town = { postcode: place.postcode, key: fold(place.city) };
     state.from = null;
-    propose();
+    propose(kept);
   };
   void load(place.department, choose, name).then((done) => {
     if (!done) retryButton()?.focus();

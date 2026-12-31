@@ -11,6 +11,9 @@
 - Départ proposé par le site : toujours une station au prix valable, dans la commune ou au plus près à 10 km ; sinon la page dit qu'il n'y en a pas.
 - Départ fermé, sans prix ou au prix de plus de 30 jours : aucun solde ; les stations proches sont données par prix puis distance, à prendre comme départ ou comme arrivée.
 - Lien de plus de 30 jours : la page met en cause ses prix, pas la station, et propose les prix actuels.
+- Arrivée choisie alors que le départ n'est pas valable : gardée quand le départ change, et la page le dit.
+- Lien ancien : la page met en cause ses prix dès l'ouverture et pendant une panne, sans accuser la station.
+- Départ proposé à côté : distance à vol d'oiseau donnée. Textes plus justes sans arrivée choisie ou sans départ possible.
 
 ### Limites connues, laissées pour plus tard
 - Avec plus de 100 stations dépliées, chaque chiffre saisi dans « Litres » réécrit toute la liste : près d'une seconde sur un téléphone lent.
