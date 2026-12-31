@@ -1,5 +1,12 @@
 # Changements
 
+## 1.0.3
+- Distance encore inconnue : plus de montant positif ni de flèche sur la route. La page donne le seuil et dit que la distance manque pour conclure. Une perte reste affichée.
+- Impression avec les arrière-plans : le verdict se lit, noir sur blanc.
+- Ouverture d'un lien : la page ne se déplace presque plus quand les prix arrivent.
+- Retour du navigateur après un lien ouvert dans la page : le trajet revient avec l'adresse.
+- Prix négatif en anglais : le signe moins est devant le symbole, « −€0.100 ».
+
 ## 1.0.2
 - Vol d'oiseau encore inconnu, lien ouvert ou API en panne : plus aucun « Vous gagnez ». La page dit qu'elle vérifie la distance, puis donne le verdict ; en panne, elle donne le seuil et dit que la distance n'est pas vérifiée.
 - « Rentable seulement si la station est sur votre trajet » n'est dit que si un aller-retour exprès ne rapporte pas. Sinon le seuil reste affiché.

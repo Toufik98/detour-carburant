@@ -567,14 +567,15 @@ test("G6, un pas de curseur ne redessine que ce qui change", async ({ page }) =>
   expect(await page.locator("#liste .rank").allInnerTexts()).toEqual(values.map((_, i) => String(i + 1)));
 });
 
-for (const lang of ["", "en/"]) test(`M1, un lien ne déplace pas la page en se chargeant ${lang}`, async ({ page }) => {
+for (const width of [360, 768, 1440]) for (const lang of ["", "en/"]) test(`M1, un lien ne déplace pas la page en se chargeant, ${width} px ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: width === 360 ? 640 : 900 });
   await page.addInitScript(() => {
     Object.assign(window, { shift: 0 });
     new PerformanceObserver((list) => { for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shift: number }).shift += e.value; }).observe({ type: "layout-shift", buffered: true });
   });
   await page.route("**/api/v1/departments/**", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
   for (const link of [
-    "", from("26500004", "26000016"), ...["", "&km=2", "&km=7"].map((typed) => `${from("26500004", "26000016")}${typed}&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`)]) {
+    "", from("26500004", "26000016"), from("26000013", "26000014"), LINK, LINK.replace("1898", "1888"), ...["", "&km=2", "&km=7", "&km=12"].map((typed) => `${from("26500004", "26000016")}${typed}&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`)]) {
     await page.goto("about:blank");
     await open(page, `./${lang}${link}`);
     await page.waitForTimeout(200);
@@ -1248,7 +1249,8 @@ test("bouton retour : les kilomètres affichés sont toujours ceux du trajet aff
  *  22 | deux prix à la main, sans station | sans objet | K < S      | Vous gagnez x                                          | You save x
  *
  * Avant ces règles, dans tous les cas : pas moins cher, « Pas moins cher : aucun détour ne rapporte » ; trajet gratuit, « Pas de seuil : vous avez supposé
- * un trajet gratuit ». Le montant suit : « Au mieux » sans saisie ; « Si sur votre trajet » en 2, 7 et 8 ; « Pour K » en 12, 13, 16, 17 et 20 ; sinon « Solde ». */
+ * un trajet gratuit ». Le montant suit : « Au mieux » sans saisie ; « Si sur votre trajet » en 2, 7 et 8 ; sinon « Solde ».
+ * De 11 à 20, sauf perte, aucun montant ni flèche : le seuil S, et ce qui manque pour conclure. */
 type Trip = "connu" | "attente" | "panne" | "sans position" | "à la main";
 const under = (s: string): [string, string] => [`Rentable sous ${s} km de détour`, `Worth it under ${s.replace(",", ".")} km of detour`];
 const limitOnly = (fr: string, en: string) => (s: string): [string, string] => [`${fr} : seuil à ${s} km de détour`, `${en}: break-even at ${s.replace(",", ".")} km of detour`];
@@ -1258,7 +1260,7 @@ const win = (x: string): [string, string] => [`Vous gagnez ${x} €`, `You save 
 const lose = (x: string): [string, string] => [`Vous perdez ${x} €`, `You lose €${x.replace(",", ".")}`];
 const special: [string, string] = ["Un aller-retour exprès ne peut pas rapporter", "A special trip cannot pay off"];
 const BEST: [string, string] = ["Au mieux", "At best"], TOTAL: [string, string] = ["Solde", "Balance"], WAY: [string, string] = ["Si sur votre trajet", "If on your way"];
-const ifIs = (km: string): [string, string] => [`Pour ${km} km`, `For ${km.replace(",", ".")} km`];
+const LIMIT: [string, string] = ["Seuil", "Break-even at"];
 // 40 L à 0,039 € d'écart, soit 1,56 €. V = 5,9 km. À 0,20 €/km, S = 7,8 km ; à 0,30 €/km, S = 5,2 km.
 const VERDICTS: [n: number, trip: Trip, cost: string, km: string | null, verdict: [string, string], label: [string, string] | null][] = [
   [1, "connu", "0.20", null, under("7,8"), BEST],
@@ -1271,16 +1273,16 @@ const VERDICTS: [n: number, trip: Trip, cost: string, km: string | null, verdict
   [8, "connu", "0.30", "5.2", special, WAY],
   [9, "connu", "0.30", "5.5", lose("0,09"), TOTAL],
   [10, "connu", "0.30", "7", lose("0,54"), TOTAL],
-  [11, "attente", "0.20", null, checking("7,8"), null],
-  [12, "attente", "0.20", "3", checking("7,8"), ifIs("3")],
-  [13, "attente", "0.20", "7.8", checking("7,8"), ifIs("7,8")],
+  [11, "attente", "0.20", null, checking("7,8"), LIMIT],
+  [12, "attente", "0.20", "3", checking("7,8"), LIMIT],
+  [13, "attente", "0.20", "7.8", checking("7,8"), LIMIT],
   [14, "attente", "0.20", "12", lose("0,84"), TOTAL],
-  [15, "panne", "0.20", null, unknown("7,8"), null],
-  [16, "panne", "0.20", "3", unchecked("7,8"), ifIs("3")],
-  [17, "panne", "0.20", "7.8", unchecked("7,8"), ifIs("7,8")],
+  [15, "panne", "0.20", null, unknown("7,8"), LIMIT],
+  [16, "panne", "0.20", "3", unchecked("7,8"), LIMIT],
+  [17, "panne", "0.20", "7.8", unchecked("7,8"), LIMIT],
   [18, "panne", "0.20", "12", lose("0,84"), TOTAL],
-  [19, "sans position", "0.20", null, unknown("7,8"), null],
-  [20, "sans position", "0.20", "3", unchecked("7,8"), ifIs("3")],
+  [19, "sans position", "0.20", null, unknown("7,8"), LIMIT],
+  [20, "sans position", "0.20", "3", unchecked("7,8"), LIMIT],
   [21, "à la main", "0.20", null, under("7,8"), null],
   [22, "à la main", "0.20", "3", win("0,96"), TOTAL],
 ];
@@ -1309,6 +1311,16 @@ for (const lang of ["", "en/"] as const) for (const [n, trip, cost, value, sente
     // Le vert est réservé à ce qui est acquis.
     const sure = label === BEST || label === TOTAL;
     if (!sure) await expect(page.locator("#calcul .gain")).toHaveCount(0);
+    // Sans distance connue, rien ne ressemble à un gain : ni montant, ni flèche, ni ligne marquée du tableau.
+    await expect(page.locator("#curseur.unsure")).toHaveCount(label === LIMIT ? 1 : 0);
+    await page.locator(".figures summary").click();
+    await expect(page.locator("#tableau .here")).toHaveCount(label === LIMIT || (trip === "à la main" && !value) ? 0 : 1);
+    if (label === LIMIT) {
+      await expect(page.locator("#calcul .total dd")).toHaveText(lang ? "7.8 km" : "7,8 km");
+      await expect(page.locator("#calcul")).not.toContainText("+");
+      await expect(page.locator("#calcul .missing")).toHaveText(lang ? "To conclude, the distance is missing." : "Pour conclure, il manque la distance.");
+      if (!value) await expect(page.locator("#note-km")).toHaveText(lang ? "Enter your kilometres: past the break-even point, you are sure to lose." : "Indiquez vos kilomètres : au-delà du seuil, la perte est sûre.");
+    } else await expect(page.locator("#calcul .missing")).toHaveCount(0);
     if (trip !== "à la main" && !sure && value) await expect(page.locator("#note-km")).toHaveText(label === WAY
       ? lang ? "Less than the straight line: possible if the station is on your way." : "Moins que le vol d'oiseau : possible si la station est sur votre trajet."
       : lang ? "Straight line unknown: these kilometres are not checked." : "Vol d'oiseau inconnu : ces kilomètres ne sont pas vérifiés.");
@@ -1401,4 +1413,79 @@ test("recherche pendant une coupure : une seule requête et un seul nouvel essai
   await page.unroute("**/api/v1/places");
   await page.locator("#recherche").fill("valence");
   await expect(page.locator("#resultats button").first()).toBeVisible();
+});
+
+for (const lang of ["", "en/"] as const) test(`I1, impression avec les arrière-plans : chaque texte se lit sur son fond ${lang}`, async ({ page }) => {
+  await page.emulateMedia({ media: "print" });
+  for (const path of [`./${lang}`, `./${lang}${LINK}`, lang ? "./en/method/" : "./methode/"]) {
+    await page.goto("about:blank");
+    await page.goto(path);
+    if (!/meth/.test(path)) await ready(page);
+    const unread = await page.evaluate(() => {
+      const parts = (color: string) => color.match(/[\d.]+/g)!.map(Number);
+      const light = (color: string) => { const [r, g, b] = parts(color).map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+      const behind = (e: Element | null): string => { if (!e) return "rgb(255, 255, 255)"; const color = getComputedStyle(e).backgroundColor; return parts(color)[3] === 0 ? behind(e.parentElement) : color; };
+      return [...document.querySelectorAll<HTMLElement>("body *")].filter((e) => !(e instanceof SVGElement) && e.checkVisibility() && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()))
+        .filter((e) => { const [a, b] = [light(getComputedStyle(e).color), light(behind(e))].sort((x, y) => y - x); return (a! + 0.05) / (b! + 0.05) < 7; }).map((e) => `${e.id || e.className || e.tagName} ${e.textContent!.slice(0, 20)}`);
+    });
+    expect(unread, path).toEqual([]);
+  }
+});
+
+for (const lang of ["", "en/"] as const) test(`retour du navigateur : l'adresse et le trajet vont ensemble ${lang}`, async ({ page }) => {
+  await bandol(page);
+  await open(page, `./${lang}`);
+  const home = async () => {
+    await expect(page).toHaveURL(new RegExp(`detour-carburant/${lang}$`));
+    await ready(page);
+    await expect(page.locator(".totem-from")).toContainText("362 rue Faventines");
+    await expect(verdict(page)).toHaveText(under("7,8")[lang ? 1 : 0]!);
+    await expect(page.getByLabel(lang ? "Litres" : "Litres")).toHaveValue("40");
+    await expect(page.locator("[name=carburant]:checked")).toHaveValue("Gazole");
+    await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
+  };
+  const linked = async () => {
+    await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+    await expect(page.getByLabel("Litres")).toHaveValue("55");
+    await expect(km(page)).toHaveValue("20");
+  };
+  await home();
+  await page.evaluate((hash) => { location.hash = hash; }, from(BEAUSSET, PRADEAUX, "&km=20").replace("l=40", "l=55"));
+  await linked();
+  await page.goBack();
+  await home();
+  await page.goForward();
+  await linked();
+  // Une ancre de la page ne change pas de trajet, à l'aller comme au retour.
+  await page.getByLabel("Litres").fill("60");
+  await page.evaluate(() => { location.hash = "#contenu"; });
+  await page.waitForTimeout(300);
+  await expect(page.getByLabel("Litres")).toHaveValue("60");
+  await page.goBack();
+  await page.waitForTimeout(300);
+  await expect(page.getByLabel("Litres")).toHaveValue("60");
+  // Station changée après un lien : l'adresse perd le lien, le retour ramène quand même à l'accueil.
+  await page.locator(`#mieux [data-to="${SANARY}"]`).click();
+  await page.goBack();
+  await home();
+});
+
+test("retour du navigateur pendant une panne : l'exemple daté, pas le trajet du lien", async ({ page }) => {
+  await bandol(page);
+  await open(page);
+  await page.evaluate((hash) => { location.hash = hash; }, from(BEAUSSET, PRADEAUX));
+  await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goBack();
+  await expect(page.locator("#reponse")).toHaveAttribute("data-phase", "error");
+  await expect(page.locator(".totem-from")).toContainText("362 rue Faventines");
+  await expect(page.locator("#etat")).toContainText("Exemple aux prix du 31 décembre 2026 à 11:40");
+});
+
+for (const lang of ["", "en/"] as const) test(`A1, le signe moins est toujours devant le montant ${lang}`, async ({ page }) => {
+  await open(page, `./${lang}${from("26000014", "26000013")}&p=1859-1959&d=2026-12-31T11:40&u=2026-12-31T08:59:36Z~2026-12-30T23:01:00Z`);
+  await expect(page.locator("#calcul .sum small").first()).toHaveText(lang ? "40 L × −€0.100" : "40 L × −0,100 €");
+  await expect(page.locator("#calcul .sum dd").first()).toContainText(lang ? "−€4.00" : "−4,00 €");
+  await page.locator(".figures summary").click();
+  expect(await page.locator("#reponse").innerText()).not.toMatch(lang ? /€[-−]/ : /-\d+,\d+\s*€/);
 });
