@@ -327,7 +327,7 @@ test("latence : l'exemple daté reste lisible, la saisie est gardée", async ({ 
   release();
   await ready(page);
   await expect(page.getByLabel("Kilomètres en plus, aller-retour")).toHaveValue("4,5");
-  await expect(verdict(page)).toHaveText("Rentable seulement si la station est sur votre trajet");
+  await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
 });
 
 test("saisie refusée, zone vide", async ({ page }) => {
@@ -567,15 +567,16 @@ test("G6, un pas de curseur ne redessine que ce qui change", async ({ page }) =>
   expect(await page.locator("#liste .rank").allInnerTexts()).toEqual(values.map((_, i) => String(i + 1)));
 });
 
-test("M1, un lien ne déplace pas la page en se chargeant", async ({ page }) => {
+for (const lang of ["", "en/"]) test(`M1, un lien ne déplace pas la page en se chargeant ${lang}`, async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { shift: 0 });
     new PerformanceObserver((list) => { for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shift: number }).shift += e.value; }).observe({ type: "layout-shift", buffered: true });
   });
   await page.route("**/api/v1/departments/**", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
-  for (const link of ["", from("26500004", "26000016"), `${from("26500004", "26000016")}&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`]) {
+  for (const link of [
+    "", from("26500004", "26000016"), ...["", "&km=2", "&km=7"].map((typed) => `${from("26500004", "26000016")}${typed}&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`)]) {
     await page.goto("about:blank");
-    await open(page, link);
+    await open(page, `./${lang}${link}`);
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => (window as unknown as { shift: number }).shift), link).toBeLessThan(0.1);
   }
@@ -1218,23 +1219,139 @@ test("bouton retour : les kilomètres affichés sont toujours ceux du trajet aff
   else await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
 });
 
-for (const lang of ["", "en/"] as const) test(`moins que le vol d'oiseau : jamais un gain annoncé ${lang}`, async ({ page }) => {
-  await open(page, lang);
-  const text = lang ? "Only worth it if the station is on your way" : "Rentable seulement si la station est sur votre trajet";
+/** Verdict d'un trajet moins cher, au coût non nul. S : seuil. V : aller-retour à vol d'oiseau. K : kilomètres saisis, au clavier, au curseur ou par un lien.
+ * Une perte est toujours vraie : la route ne peut qu'être plus longue. Un gain ne se dit que si V est connu, et ne dépasse ni K ni S.
+ *
+ *  n° | V                  | aller-retour exprès | K                | français                                               | anglais
+ *  ---|--------------------|---------------------|------------------|--------------------------------------------------------|--------------------------------------------
+ *   1 | connu              | rentable (V < S)    | non saisi        | Rentable sous S de détour                              | Worth it under S of detour
+ *   2 | connu              | rentable            | K < V            | Rentable sous S de détour                              | Worth it under S of detour
+ *   3 | connu              | rentable            | V ≤ K < S        | Vous gagnez x                                          | You save x
+ *   4 | connu              | rentable            | K = S            | À l'équilibre                                          | Break-even
+ *   5 | connu              | rentable            | K > S            | Vous perdez x                                          | You lose x
+ *   6 | connu              | non (V ≥ S)         | non saisi        | Un aller-retour exprès ne peut pas rapporter           | A special trip cannot pay off
+ *   7 | connu              | non                 | K < S            | Rentable seulement si la station est sur votre trajet  | Only worth it if the station is on your way
+ *   8 | connu              | non                 | K = S            | Un aller-retour exprès ne peut pas rapporter           | A special trip cannot pay off
+ *   9 | connu              | non                 | S < K < V        | Vous perdez x                                          | You lose x
+ *  10 | connu              | non                 | K ≥ V            | Vous perdez x                                          | You lose x
+ *  11 | pas encore chargé  | inconnu             | non saisi        | On vérifie la distance : seuil à S                     | Checking distance: break-even at S
+ *  12 | pas encore chargé  | inconnu             | K < S            | On vérifie la distance : seuil à S                     | Checking distance: break-even at S
+ *  13 | pas encore chargé  | inconnu             | K = S            | On vérifie la distance : seuil à S                     | Checking distance: break-even at S
+ *  14 | pas encore chargé  | inconnu             | K > S            | Vous perdez x                                          | You lose x
+ *  15 | panne              | inconnu             | non saisi        | Distance inconnue : seuil à S de détour                | Distance unknown: break-even at S of detour
+ *  16 | panne              | inconnu             | K < S            | Distance non vérifiée : seuil à S de détour            | Distance not checked: break-even at S of detour
+ *  17 | panne              | inconnu             | K = S            | Distance non vérifiée : seuil à S de détour            | Distance not checked: break-even at S of detour
+ *  18 | panne              | inconnu             | K > S            | Vous perdez x                                          | You lose x
+ *  19 | station sans position | inconnu          | non saisi        | comme 15                                               |
+ *  20 | station sans position | inconnu          | K < S            | comme 16                                               |
+ *  21 | deux prix à la main, sans station | sans objet | non saisi  | Rentable sous S de détour                              | Worth it under S of detour
+ *  22 | deux prix à la main, sans station | sans objet | K < S      | Vous gagnez x                                          | You save x
+ *
+ * Avant ces règles, dans tous les cas : pas moins cher, « Pas moins cher : aucun détour ne rapporte » ; trajet gratuit, « Pas de seuil : vous avez supposé
+ * un trajet gratuit ». Le montant suit : « Au mieux » sans saisie ; « Si sur votre trajet » en 2, 7 et 8 ; « Pour K » en 12, 13, 16, 17 et 20 ; sinon « Solde ». */
+type Trip = "connu" | "attente" | "panne" | "sans position" | "à la main";
+const under = (s: string): [string, string] => [`Rentable sous ${s} km de détour`, `Worth it under ${s.replace(",", ".")} km of detour`];
+const limitOnly = (fr: string, en: string) => (s: string): [string, string] => [`${fr} : seuil à ${s} km de détour`, `${en}: break-even at ${s.replace(",", ".")} km of detour`];
+const checking = (s: string): [string, string] => [`On vérifie la distance : seuil à ${s} km`, `Checking distance: break-even at ${s.replace(",", ".")} km`];
+const [unchecked, unknown] = [limitOnly("Distance non vérifiée", "Distance not checked"), limitOnly("Distance inconnue", "Distance unknown")];
+const win = (x: string): [string, string] => [`Vous gagnez ${x} €`, `You save €${x.replace(",", ".")}`];
+const lose = (x: string): [string, string] => [`Vous perdez ${x} €`, `You lose €${x.replace(",", ".")}`];
+const special: [string, string] = ["Un aller-retour exprès ne peut pas rapporter", "A special trip cannot pay off"];
+const BEST: [string, string] = ["Au mieux", "At best"], TOTAL: [string, string] = ["Solde", "Balance"], WAY: [string, string] = ["Si sur votre trajet", "If on your way"];
+const ifIs = (km: string): [string, string] => [`Pour ${km} km`, `For ${km.replace(",", ".")} km`];
+// 40 L à 0,039 € d'écart, soit 1,56 €. V = 5,9 km. À 0,20 €/km, S = 7,8 km ; à 0,30 €/km, S = 5,2 km.
+const VERDICTS: [n: number, trip: Trip, cost: string, km: string | null, verdict: [string, string], label: [string, string] | null][] = [
+  [1, "connu", "0.20", null, under("7,8"), BEST],
+  [2, "connu", "0.20", "3", under("7,8"), WAY],
+  [3, "connu", "0.20", "7", win("0,16"), TOTAL],
+  [4, "connu", "0.20", "7.8", ["À l'équilibre", "Break-even"], TOTAL],
+  [5, "connu", "0.20", "12", lose("0,84"), TOTAL],
+  [6, "connu", "0.30", null, special, BEST],
+  [7, "connu", "0.30", "3", ["Rentable seulement si la station est sur votre trajet", "Only worth it if the station is on your way"], WAY],
+  [8, "connu", "0.30", "5.2", special, WAY],
+  [9, "connu", "0.30", "5.5", lose("0,09"), TOTAL],
+  [10, "connu", "0.30", "7", lose("0,54"), TOTAL],
+  [11, "attente", "0.20", null, checking("7,8"), null],
+  [12, "attente", "0.20", "3", checking("7,8"), ifIs("3")],
+  [13, "attente", "0.20", "7.8", checking("7,8"), ifIs("7,8")],
+  [14, "attente", "0.20", "12", lose("0,84"), TOTAL],
+  [15, "panne", "0.20", null, unknown("7,8"), null],
+  [16, "panne", "0.20", "3", unchecked("7,8"), ifIs("3")],
+  [17, "panne", "0.20", "7.8", unchecked("7,8"), ifIs("7,8")],
+  [18, "panne", "0.20", "12", lose("0,84"), TOTAL],
+  [19, "sans position", "0.20", null, unknown("7,8"), null],
+  [20, "sans position", "0.20", "3", unchecked("7,8"), ifIs("3")],
+  [21, "à la main", "0.20", null, under("7,8"), null],
+  [22, "à la main", "0.20", "3", win("0,96"), TOTAL],
+];
+/** Lien du trajet de référence. */
+const shared = (cost: string, km: string | null, prices = true) => `#f=26000005&t=26000014&c=Gazole&l=40&k=${cost}${km ? `&km=${km}` : ""}${
+  prices ? "&p=1898-1859&d=2026-12-31T11:40&u=2026-12-31T08:59:36Z~2026-12-30T23:01:00Z" : ""}`;
+for (const lang of ["", "en/"] as const) for (const [n, trip, cost, value, sentence, label] of VERDICTS)
+  test(`verdict ${n}, ${trip}, ${cost} €/km, ${value ? `${value} km saisis` : "sans saisie"} ${lang}`, async ({ page }) => {
+    const at = lang ? 1 : 0;
+    // 26000005 prend la place et le prix de 26000013 : elle n'est pas dans l'exemple, sa position n'est donc connue qu'une fois le fichier chargé.
+    const start = cases.stations.find((s) => s.id === "26000013")!;
+    const stations = [{ ...start, id: "26000005" }, { ...cases.stations.find((s) => s.id === "26000014")!, ...(trip === "sans position" && { lat: null, lon: null }) }];
+    await page.route("**/api/v1/departments/26/stations", (route) => trip === "attente" ? undefined : trip === "panne" || trip === "à la main" ? route.abort()
+      : route.fulfill({ json: { department: "26", file_time: cases.now, stations } }));
+    await page.goto(`./${lang}${shared(cost, trip === "à la main" ? null : value, trip !== "sans position")}`);
+    if (trip !== "attente") await expect(page.locator("#reponse")).toHaveAttribute("data-phase", trip === "panne" || trip === "à la main" ? "error" : "ready");
+    if (trip === "à la main") {
+      await page.locator("#prix-depart").fill("1.898");
+      await page.locator("#prix-destination").fill("1.859");
+      if (value) await km(page).fill(value);
+    }
+    await expect(verdict(page)).toHaveText(sentence[at]!);
+    const total = page.locator("#calcul .total dt");
+    if (label) await expect(total).toHaveText(label[at]!);
+    else await expect(total).toHaveCount(0);
+    // Le vert est réservé à ce qui est acquis.
+    const sure = label === BEST || label === TOTAL;
+    if (!sure) await expect(page.locator("#calcul .gain")).toHaveCount(0);
+    if (trip !== "à la main" && !sure && value) await expect(page.locator("#note-km")).toHaveText(label === WAY
+      ? lang ? "Less than the straight line: possible if the station is on your way." : "Moins que le vol d'oiseau : possible si la station est sur votre trajet."
+      : lang ? "Straight line unknown: these kilometres are not checked." : "Vol d'oiseau inconnu : ces kilomètres ne sont pas vérifiés.");
+  });
+
+for (const lang of ["", "en/"] as const) for (const [value, last] of [["3", under("7,8")], ["7", win("0,16")]] as const)
+  test(`lien ouvert, API lente : aucun gain avant le vol d'oiseau, même un instant, ${value} km ${lang}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const film: string[] = [];
+      Object.assign(window, { film });
+      new MutationObserver(() => {
+        const text = `${document.querySelector("#reponse")?.getAttribute("data-phase")} ${document.querySelector("#verdict")?.textContent} ${document.querySelector("#calcul .gain") ? "vert" : ""}`;
+        if (document.querySelector(".totem-from")?.textContent?.includes("Station 26000005") && film.at(-1) !== text) film.push(text);
+      }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const stations = [{ ...cases.stations.find((s) => s.id === "26000013")!, id: "26000005" }, cases.stations.find((s) => s.id === "26000014")];
+    await page.route("**/api/v1/departments/26/stations", async (route) => { await gate; await route.fulfill({ json: { department: "26", file_time: cases.now, stations } }); });
+    await page.goto(`./${lang}${shared("0.20", value)}`);
+    const at = lang ? 1 : 0;
+    await expect(verdict(page)).toHaveText(checking("7,8")[at]!);
+    await page.waitForTimeout(700);
+    release();
+    await ready(page);
+    await expect(verdict(page)).toHaveText(last[at]!);
+    const film = await page.evaluate(() => (window as unknown as { film: string[] }).film);
+    expect(film.length).toBeGreaterThan(0);
+    expect(film.filter((state) => /Vous gagnez|You save|vert/.test(state) && !state.startsWith("ready"))).toEqual([]);
+  });
+
+test("moins que le vol d'oiseau : le classement garde le minimum", async ({ page }) => {
+  await open(page);
   const list = await page.locator("#mieux").innerText();
   for (const value of ["3", "0"]) {
     await km(page).fill(value);
-    await expect(verdict(page)).toHaveText(text);
-    await expect(verdict(page)).toHaveAttribute("data-tone", "even");
-    await expect(page.locator("#calcul .gain")).toHaveCount(0);
-    await expect(page.locator("#calcul .total dt")).toHaveText(lang ? "If on your way" : "Si sur votre trajet");
-    await expect(page.locator("#annonce")).toContainText(text);
-    // Le classement garde le minimum : ces kilomètres n'y font gagner aucune place.
+    await expect(page.locator("#calcul .total dt")).toHaveText("Si sur votre trajet");
+    await expect(page.locator("#annonce")).toContainText("Rentable sous 7,8 km de détour");
     expect(await page.locator("#mieux").innerText()).toBe(list);
   }
-  // Au minimum affiché ou au-delà, le gain se dit de nouveau.
-  await km(page).fill(lang ? "5.9" : "5,9");
-  await expect(verdict(page)).toHaveText(lang ? /^You save/ : /^Vous gagnez/);
+  // Au minimum affiché, le gain se dit de nouveau.
+  await km(page).fill("5,9");
+  await expect(verdict(page)).toHaveText(/^Vous gagnez/);
 });
 
 for (const lang of ["", "en/"] as const) test(`l'arrivée choisie devient le départ proposé, et la page le dit ${lang}`, async ({ page }) => {
@@ -1243,4 +1360,45 @@ for (const lang of ["", "en/"] as const) test(`l'arrivée choisie devient le dé
   await fuelled(page, "GPLc");
   await expect(page.locator(".totem-from")).toContainText("CHANTECOURIOL");
   await expect(page.locator("#etat")).toContainText(lang ? /The destination you chose, .*CHANTECOURIOL.*, is now the suggested start\./i : /L'arrivée choisie, .*CHANTECOURIOL.*, devient le départ proposé\./i);
+});
+
+for (const lang of ["", "en/"] as const) test(`retour au gazole : le départ redevient celui que le site propose ${lang}`, async ({ page }) => {
+  await open(page, lang);
+  await page.locator('#mieux [data-to="26000020"]').click();
+  await fuelled(page, "GPLc");
+  await expect(page.locator(".totem-from")).toContainText("CHANTECOURIOL");
+  await fuelled(page, "Gazole");
+  await expect(page.locator(".totem-from")).toContainText("362 rue Faventines");
+  await expect(verdict(page)).toHaveText(lang ? "Worth it under 7.8 km of detour" : "Rentable sous 7,8 km de détour");
+});
+
+for (const lang of ["", "en/"] as const) test(`changement de carburant : un trajet choisi garde son départ, et la page dit pourquoi ${lang}`, async ({ page }) => {
+  // Le site proposerait 83150001 en gazole ; elle ne vend pas d'E10.
+  await bandol(page, (s) => s.id === "83150001" ? s : withE10()(s));
+  await open(page, lang);
+  await place(page, "bandol");
+  await expect(page.locator(".totem-from")).toContainText("1103 Avenue Dei Reganeu");
+  await fuelled(page, "E10");
+  await expect(page.locator(".totem-from")).toContainText("6 Route du Beausset");
+  const kept = lang ? "Start kept, with the destination you chose." : "Départ gardé, avec l'arrivée que vous avez choisie.";
+  await expect(page.locator("#etat")).not.toContainText(kept);
+  await page.locator(`#mieux [data-to="${SANARY}"]`).click();
+  await fuelled(page, "Gazole");
+  await expect(page.locator(".totem-from")).toContainText("6 Route du Beausset");
+  await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol");
+  await expect(page.locator("#etat")).toContainText(kept);
+});
+
+test("recherche pendant une coupure : une seule requête et un seul nouvel essai", async ({ page }) => {
+  await open(page);
+  let asked = 0;
+  await page.route("**/api/v1/places", (route) => { asked++; return route.abort("failed"); });
+  await page.locator("#recherche").pressSequentially("lyon", { delay: 60 });
+  await expect(page.locator("#recherche-etat")).toHaveText("Recherche indisponible. Réessayez dans un instant.");
+  await page.waitForTimeout(1500);
+  expect(asked).toBe(2);
+  // Coupure finie : la frappe suivante relance, et trouve.
+  await page.unroute("**/api/v1/places");
+  await page.locator("#recherche").fill("valence");
+  await expect(page.locator("#resultats button").first()).toBeVisible();
 });

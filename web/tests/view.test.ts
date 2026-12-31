@@ -30,6 +30,39 @@ test("D2, verdicts dans l'ordre des règles", () => {
   }
 });
 
+test("verdict et vol d'oiseau : chaque phrase est vraie, sur un balayage", () => {
+  const seen = new Map<string, number>();
+  const start = station("26000013");
+  // Du nord au sud, de 0,2 à 19 km aller-retour ; null : position inconnue.
+  for (const north of [null, 0.001, 0.0133, 0.02652, 0.0267, 0.041, 0.085]) for (const perKm of [50, 200, 300, 1000, 10_000]) for (const checking of [true, false])
+    for (let km = -1; km <= 21_000; km += km < 0 ? 1 : 37) {
+      const end = { ...station("26000014"), lat: north === null ? null : start.lat! + north, lon: north === null ? null : start.lon };
+      const m = view.model({ lang: "fr", fuel: "Gazole", litres: 40_000, perKm, now: Date.parse(cases.now), live: !checking, checking, stations: [start, end], from: start.id, to: end.id,
+        typed: km < 0 ? {} : { [`${start.id}>${end.id}`]: km }, fixed: null, scale: 0 });
+      const euros = (at: number) => 1.56 - (at * perKm) / 1e6;
+      const straight = north === null ? null : 2 * 6371.0088 * 1000 * (north * Math.PI) / 180;
+      const [sentence, where] = [spaces(view.sign(m)), `${north} ${perKm} ${km} ${checking}`];
+      const kind = sentence.replace(/[\d,]+ (€|km)/, "x");
+      seen.set(kind, (seen.get(kind) ?? 0) + 1);
+      const special = straight !== null && euros(straight) > 0;
+      switch (kind) {
+        case "Vous gagnez x": assert.ok(special && km >= straight! - 50 && euros(km) > 0, where); break;
+        case "À l'équilibre": assert.ok(straight !== null && km >= straight - 50 && Math.abs(euros(km)) < 0.0051, where); break;
+        case "Vous perdez x": assert.ok(km >= 0 && euros(km) < 0, where); break;
+        case "Rentable sous x de détour": assert.ok(special && km < straight!, where); break;
+        case "Rentable seulement si la station est sur votre trajet": assert.ok(straight !== null && !special && km >= 0 && km < straight && euros(km) > 0, where); break;
+        case "Un aller-retour exprès ne peut pas rapporter": assert.ok(straight !== null && !special && (km < 0 || Math.abs(euros(km)) < 0.0051), where); break;
+        case "On vérifie la distance : seuil à x": assert.ok(straight === null && checking, where); break;
+        case "Distance non vérifiée : seuil à x de détour": assert.ok(straight === null && !checking && km >= 0, where); break;
+        case "Distance inconnue : seuil à x de détour": assert.ok(straight === null && !checking && km < 0, where); break;
+        default: assert.fail(`${where} : ${sentence}`);
+      }
+      const sure = /^Vous gagnez/.test(sentence) || (km < 0 && special);
+      if (/total gain/.test(view.sums(m))) assert.ok(sure, where);
+    }
+  assert.equal(seen.size, 9);
+});
+
 test("un solde qui s'affiche 0,00 € est un équilibre", () => {
   assert.equal(view.sign(by(1900, 1850, 10_020, 200)), "À l'équilibre");
   assert.match(text(view.sums(by(1900, 1850, 10_020, 200))), /Solde 0,00 €/);
