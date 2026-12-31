@@ -19,7 +19,7 @@ Open http://localhost:18500/projects/detour-carburant/en/. Stop with `docker com
 
 ## Test
 
-`./test.sh` builds the image, runs its tests, then tries two imports and a rollback on the reference extract, without contacting the producer.
+`./test.sh` builds the image, runs its tests, then tries two imports and a rollback on the reference extract, without contacting the producer. **It replaces the local instance and deletes its data**: run the commands under “Start” again afterwards.
 With Node 24 or later, `cd web && npm ci && npx playwright install chromium`, then `E2E=1 ./test.sh` adds the full browser journey.
 `./scan.sh` then looks for secrets and known vulnerabilities.
 

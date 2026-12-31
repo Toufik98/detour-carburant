@@ -19,7 +19,7 @@ Ouvrir http://localhost:18500/projects/detour-carburant/. Arrêter : `docker com
 
 ## Tester
 
-`./test.sh` construit l'image, lance ses tests, puis essaie deux imports et un retour en arrière sur l'extrait de référence, sans contacter le producteur.
+`./test.sh` construit l'image, lance ses tests, puis essaie deux imports et un retour en arrière sur l'extrait de référence, sans contacter le producteur. **Il remplace l'instance locale et efface ses données** : relancer ensuite les commandes de « Démarrer ».
 Avec Node 24 ou plus, `cd web && npm ci && npx playwright install chromium`, puis `E2E=1 ./test.sh` ajoute le parcours complet dans un navigateur.
 `./scan.sh` cherche ensuite des secrets et des failles connues.
 
@@ -40,14 +40,16 @@ flowchart LR
 - **Interface** (`web/`) : TypeScript compilé par `tsc`, HTML et SVG, aucune bibliothèque dans le navigateur. `src/detour.ts` calcule, `src/view.ts` écrit le HTML, `src/app.ts` réagit.
 - **Première réponse** : `build.ts` appelle les mêmes fonctions que le navigateur pour écrire les pages. Le HTML contient donc un exemple daté, lisible sans JavaScript, que les prix actuels remplacent.
 - **Une seule formule, deux langages** : `web/reference/detour_cases.json` est une copie de `api/tests/detour_cases.json`, pour que `docker build web` marche sans option. `test.sh` refuse toute différence entre les deux. Après une modification : `cp api/tests/detour_cases.json web/reference/`.
-- **Vie privée** : le navigateur ne demande que des fichiers de département. Station, litres et kilomètres restent dans la page, et après « # » dans un lien partagé.
+- **Vie privée** : le navigateur demande `meta`, le fichier d'un département et, pendant une recherche, la liste `places` entière. Aucune de ces requêtes ne contient le texte cherché, la station, les litres ou les kilomètres : ils restent dans la page, et après « # » dans un lien partagé.
+- **Lien partagé** : il porte les deux prix vus (`p`), l'heure du fichier (`d`, heure de Paris), la date de déclaration de chaque prix (`u`, UTC) et, s'il y a lieu, prix hors norme et fermeture (`s`). Le destinataire lit donc les mêmes dates et avertissements que l'expéditeur, même sans l'API.
+- **Un seul instantané à l'écran** : l'heure affichée est celle du fichier de département lui-même (`file_time`). Si `meta` annonce un fichier plus récent, le navigateur redemande le département sans passer par son cache.
 
 | Accès | Contenu | Cache |
 | --- | --- | --- |
 | `/health` | état, version, instantané, retard | aucun en-tête |
 | `/api/v1/meta` | heure du fichier, dernière vérification, retard, médianes, constats datés | `no-cache` |
 | `/api/v1/places` | communes et codes postaux | 5 min, puis ETag |
-| `/api/v1/departments/{dd}/stations` | stations du département et voisines à 10 km | 5 min, puis ETag |
+| `/api/v1/departments/{dd}/stations` | heure du fichier, stations du département et voisines à 10 km | 5 min, puis ETag |
 | `/api/v1/departments/{dd}/stations.csv` | les mêmes, une ligne par carburant | 5 min, puis ETag |
 | `/api/v1/detour` | calcul de référence, sans lieu | 1 jour |
 
@@ -59,6 +61,7 @@ flowchart LR
 - Prix de plus d'un tiers sous la médiane nationale, ou de plus de moitié au-dessus : signalé, non classé, non corrigé. Prix de plus de 30 jours : non classé.
 - Fermeture : active si elle a commencé et si sa fin est postérieure à l'import. La source ne dit pas si une fin à 00:00 inclut ce jour.
 - Rupture : en cours si elle date de 30 jours au plus. « Définitive » signifie carburant non vendu.
+- Le flux ne contient aucune station d'outre-mer.
 - Le département est formé des deux premiers chiffres du code postal, donc `20` pour la Corse.
 - Distances à vol d'oiseau : la route est au moins aussi longue.
 
