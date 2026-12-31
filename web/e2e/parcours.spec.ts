@@ -531,8 +531,13 @@ test("G6, un pas de curseur ne redessine que ce qui change", async ({ page }) =>
   const added = await count();
   expect(added.filter((name) => /totems|carburants|depart|etat|route|tableau|liste-suite/.test(name))).toEqual([]);
   expect(added.length).toBeLessThan(20);
-  // La suite dépliée reste juste.
-  await page.locator("#suite summary").click();
+  // La suite est écrite dès le clic, avant même que le volet s'ouvre, puis reste juste.
+  const [shown, rest] = await page.evaluate(() => {
+    const summary = document.querySelector<HTMLElement>("#suite summary")!;
+    summary.click();
+    return [document.querySelectorAll("#reste .way").length, Number(/\d+/.exec(summary.textContent!)![0])];
+  });
+  expect(shown).toBe(rest);
   const balances = await page.locator("#liste .way .amount").allInnerTexts();
   const values = balances.map((text) => Number(text.replace("−", "-").replace(",", ".").match(/[+-]?[\d.]+/)![0]));
   expect(values.length).toBeGreaterThan(8);
