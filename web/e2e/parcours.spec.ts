@@ -382,7 +382,7 @@ test("B1, le destinataire lit l'âge et l'avertissement de l'expéditeur", async
   await other.unrouteAll();
   await other.route("**/api/**", (route) => route.abort());
   await other.reload();
-  await expect(other.locator("#etat")).toContainText("Prix indisponibles");
+  await expect(other.locator("#etat")).toContainText("Prix actuels indisponibles");
   for (const part of ["Déclaré le 8 oct. à 09:44", "Prix trop ancien, non classé", "Prix déclaré il y a 7 jours"]) await expect(other.locator("#totems")).toContainText(part);
   await fresh.close();
 });
@@ -669,4 +669,101 @@ test("un prix est toujours affiché avec sa date et son état", async ({ page })
   await expect(page.locator("#depart option[value='26000019']")).toHaveText(/1,999\s€ du 11 déc\./);
   await expect(row(page, 1).locator(".facts")).toContainText(/1,859\s€ du 31 déc\./);
   await expect(page.locator(".apart li", { hasText: "Station d'autoroute" }).first()).toContainText(/€ du \d+ déc\./);
+});
+
+const SHARED = { "": ["Prix actuels indisponibles. Calcul fait avec les prix du lien, à vérifier avant de partir.", "Vous perdez 0,84 €"],
+  "en/": ["Current prices unavailable. Worked out with the prices in the link: check them before you go.", "You lose €0.84"] } as const;
+for (const lang of ["", "en/"] as const) test(`lien ouvert pendant une panne : la réserve est au verdict et dans l'annonce ${lang}`, async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goto(`./${lang}${LINK}`);
+  const [warning, answer] = SHARED[lang];
+  await expect(verdict(page)).toHaveText(answer);
+  await expect(page.locator(".sign + #calcul .caution")).toHaveText(warning);
+  await expect(page.locator("#annonce")).toContainText(answer);
+  await expect(page.locator("#annonce")).toContainText(warning.replace(/\.$/, ""));
+  await expect(page.locator("#etat")).not.toContainText(/Prix indisponibles|Prices unavailable/);
+  // Une station déjà fermée au partage : aucun calcul, donc rien à en dire.
+  await page.goto("about:blank");
+  await page.goto(`./${lang}${LINK}&s=~c2027-01-04T23:00:00Z`);
+  await expect(page.locator(".caution")).toHaveText(lang ? "Current prices unavailable." : "Prix actuels indisponibles.");
+  // Prix revenus : la réserve disparaît.
+  await page.unroute("**/api/**");
+  await page.locator('[data-action="retry"]').click();
+  await ready(page);
+  await expect(page.locator(".caution")).toHaveCount(0);
+});
+
+test("distance inconnue : elle est dite, le seuil n'est pas promis rentable", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goto(`./${from("26500004", "26000016")}&p=1863-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`);
+  await expect(page.locator(".totem-from")).toContainText("Station 26500004");
+  await expect(verdict(page)).toHaveText("Distance inconnue : seuil à 0,8 km de détour");
+  await expect(page.locator("#annonce")).toContainText("Distance inconnue : seuil à 0,8 km de détour");
+  await expect(page.locator("#reponse")).not.toContainText("Rentable sous");
+  await page.getByLabel("Kilomètres en plus, aller-retour").fill("2");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,24 €");
+});
+
+test("prix de plus de 30 jours : aucun gain annoncé, même sans l'API", async ({ page }) => {
+  const old = "&km=8&p=1998-1700&d=2026-11-30T10:00&u=2026-12-30T08:00:00Z~2026-10-01T08:00:00Z";
+  const swapped = old.replace(/u=(.*)~(.*)/, "u=$2~$1");
+  for (const down of [false, true]) {
+    if (down) await page.route("**/api/**", (route) => route.abort());
+    for (const [link, text] of [[old, "Aucun détour utile : prix déclaré il y a plus de 30 jours"], [swapped, "Départ à changer : prix déclaré il y a plus de 30 jours"],
+      [old.replace(/&u=.*/, ""), "Départ à changer : date du prix inconnue"]] as const) {
+      await page.goto("about:blank");
+      await page.goto(`./${from("26000013", "26000014", link)}`);
+      await expect(page.locator("#reponse")).toHaveAttribute("data-phase", down ? "error" : "ready");
+      await expect(verdict(page)).toHaveText(text);
+      await expect(page.locator("#calcul")).not.toContainText("€");
+    }
+  }
+});
+
+test("lien ouvert des semaines plus tard pendant une panne : l'âge des prix est celui du jour", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.clock.setFixedTime(new Date("2027-02-15T10:00:00+01:00"));
+  await page.goto(`./${LINK.replace("1898-1859", "1998-1700")}`);
+  await expect(page.locator("#reponse")).toHaveAttribute("data-phase", "error");
+  await expect(verdict(page)).toHaveText("Départ à changer : prix déclaré il y a plus de 30 jours");
+  await expect(page.locator(".totem-to")).toContainText("Prix trop ancien, non classé");
+  // Le lien quitté, l'exemple daté se lit de nouveau à sa date.
+  await page.getByRole("radio", { name: "E10" }).check();
+  await page.getByRole("radio", { name: "Gazole" }).check();
+  await expect(page.locator("#etat")).toContainText("Exemple aux prix du 31 décembre 2026 à 11:40");
+  await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
+});
+
+test("anglais, 360 px, texte agrandi : le signe reste avec son montant", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await open(page, `en/${from("26000016", "26600014")}`);
+  await page.locator(".figures summary").click();
+  for (const size of ["100%", "150%", "200%"]) {
+    await page.evaluate((value) => { document.documentElement.style.fontSize = value; }, size);
+    const [seen, apart] = await page.evaluate(() => {
+      const found: string[] = [], cut: string[] = [];
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) for (const match of walk.currentNode.textContent!.matchAll(/[−+]€/g)) {
+        const top = (at: number) => { const range = document.createRange(); range.setStart(walk.currentNode, at); range.setEnd(walk.currentNode, at + 1); return range.getClientRects()[0]?.top; };
+        if (top(match.index) === undefined) continue;
+        found.push(match[0]);
+        if (top(match.index) !== top(match.index + 1)) cut.push(walk.currentNode.textContent!);
+      }
+      return [found.length, cut];
+    });
+    expect(seen).toBeGreaterThan(8);
+    expect(apart, size).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), size).toBeLessThanOrEqual(0);
+  }
+});
+
+test("sans verdict, pas de volet de calcul vide", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".figures")).toBeVisible();
+  await page.goto("about:blank");
+  await open(page, LINK.replace("t=26000014", "t=26000099"));
+  await expect(verdict(page)).toHaveText("Aucun détour utile : station absente du fichier actuel");
+  await expect(page.locator(".figures")).toBeHidden();
+  await page.getByRole("button", { name: "Utiliser les prix actuels" }).click();
+  await expect(page.locator(".figures")).toBeVisible();
 });

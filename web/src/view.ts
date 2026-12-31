@@ -33,7 +33,7 @@ export interface Model {
   to: Station | null;
   /** Les mêmes dans le fichier actuel, s'il est chargé. */
   current: Record<Side, Station | null>;
-  /** Station fermée, absente du fichier ou sans prix actuel : aucun détour à conseiller. */
+  /** Station fermée, absente du fichier, sans prix actuel ou au prix trop ancien : aucun détour à conseiller. */
   obstacle: { side: Side; text: string } | null;
   priceFrom: number | null;
   priceTo: number | null;
@@ -77,6 +77,7 @@ function findObstacle(shown: Model["current"], current: Model["current"], { fuel
     for (const station of [shown[side], current[side]]) {
       const why = station && exclusion(station, fuel, now);
       if (why === "closed" || why === "shortage" || why === "not_sold" || why === "unknown") return { side, text: lower(reason(why, station!, fuel, lang)) };
+      if (why === "too_old") return { side, text: station!.fuels[fuel].updated_at ? TEXT[lang].tooOld : TEXT[lang].undated };
     }
     // Un lien garde ses prix, mais une station sortie du fichier peut être fermée.
     if (live && fixed?.by === "link" && !current[side]) return { side, text: TEXT[lang].missing };
@@ -123,7 +124,10 @@ export function verdict(m: Model): Verdict | null {
     return balance > 0 ? { tone: "gain", text: t.gain(amount) } : { tone: "loss", text: t.loss(amount) };
   }
   if (m.straight !== null && balance <= 0) return { tone: "loss", text: t.impossible };
-  return { tone: "gain", text: t.threshold(kilometres(threshold_km! * 1000, m.state.lang)) };
+  const limit = kilometres(threshold_km! * 1000, m.state.lang);
+  // Sans distance, le seuil peut être plus court que le trajet le plus direct : le donner sans rien promettre.
+  if (m.straight === null && m.state.fixed?.by !== "hand") return { tone: "even", text: t.noDistance(limit) };
+  return { tone: "gain", text: t.threshold(limit) };
 }
 
 /** Étiquette européenne du carburant (norme EN 16942) : rond pour l'essence, carré pour le gazole, losange pour le gaz. */
@@ -237,6 +241,17 @@ export function sums(m: Model): string {
 }
 const rate = (perKm: number, lang: Lang) => (lang === "fr" ? `${plain(perKm, lang, 2)}\u00a0€` : `€${plain(perKm, lang, 2)}`);
 
+/** Lien ouvert pendant une panne : rien ne dit que ses prix et ses stations tiennent encore. */
+function caution(source: Source, m: Model): string {
+  const t = TEXT[m.state.lang];
+  if (source.phase !== "error" || m.state.fixed?.by !== "link") return "";
+  return t.noCurrent + (m.result ? ` ${t.fromLink}` : "");
+}
+export function cautionNote(source: Source, m: Model): string {
+  const text = caution(source, m);
+  return text && `<p class="caution">${text}</p>`;
+}
+
 /** Ce que valent les kilomètres affichés. */
 export function kmNote(m: Model): string {
   const t = TEXT[m.state.lang];
@@ -308,9 +323,10 @@ export function spoken(m: Model): string {
 }
 
 /** Annonce après une saisie ou un choix : la phrase, puis l'âge de chaque prix et ce qui le rend douteux. */
-export function announced(m: Model): string {
+export function announced(source: Source, m: Model): string {
   const { lang, fuel, now } = m.state;
-  if (m.obstacle) return sign(m);
+  const warning = [caution(source, m)].filter(Boolean);
+  if (m.obstacle) return sentences(sign(m), ...warning);
   const ages = (["from", "to"] as const).flatMap((side) => {
     const station = m[side];
     if (!station || m[side === "from" ? "priceFrom" : "priceTo"] === null) return [];
@@ -318,7 +334,7 @@ export function announced(m: Model): string {
     const parts = [updated_at ? shortMoment(updated_at, lang, now) : "", ...notes(m, side, station)].filter(Boolean);
     return [TEXT[lang].aged(role(m, side), sentences(...parts))];
   });
-  return sentences(spoken(m), ...ages);
+  return sentences(spoken(m), ...warning, ...ages);
 }
 
 /** Mêmes valeurs que la route, en tableau. */
@@ -440,6 +456,6 @@ export function status(source: Source, m: Model): string {
     else if (m.current.from && m.current.to) text += ` ${t.unchanged}`;
     text += button("current", t.useCurrent);
   }
-  if (source.phase === "error") text = `<strong>${t.error(source.place && escape(source.place))}</strong>${button("retry", t.retry)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
+  if (source.phase === "error") text = `<strong>${fixed?.by === "link" ? t.noCurrent : t.error(source.place && escape(source.place))} ${t.byHand}</strong>${button("retry", t.retry)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
   return text + (source.notice ? ` <span class="notice">${t[source.notice]}</span>` : "");
 }

@@ -91,10 +91,11 @@ function renderTrip(opening?: HTMLDetailsElement): view.Model {
   const sign = view.sign(m);
   if ($("verdict").textContent !== sign) $("verdict").textContent = sign;
   $("verdict").dataset.tone = view.verdict(m)?.tone ?? "none";
-  swap("calcul", view.sums(m));
+  swap("calcul", view.cautionNote(source, m) + view.sums(m));
   swap("encart", view.aside(m));
   swap("route", view.road(m));
   swap("note-km", view.kmNote(m));
+  figures.hidden = !m.result;
   if (open(figures)) swap("tableau", view.table(m));
   swap("liste-avant", state.live ? view.listHead(m) : `<p class="empty">${source.phase === "error" ? t.noList : t.waiting}</p>`);
   fill("mieux", view.ways(m, 0, view.LONG));
@@ -127,7 +128,7 @@ function render(spoken = false): void {
   if (source.phase !== "loading") delete document.documentElement.dataset.link;
   $("manuel").hidden = source.phase !== "error";
   $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
-  if (spoken) announce(view.announced(m));
+  if (spoken) announce(view.announced(source, m));
 }
 for (const details of [figures, more]) {
   // Écrit dès le clic : « toggle » n'arrive qu'après l'ouverture, qui montrerait un volet vide. Il reste utile aux autres façons d'ouvrir.
@@ -213,6 +214,7 @@ function leaveLink(): void {
   state.fixed = state.stations.length ? null : { from: null, to: null, by: "hand" };
   clearHand();
   source.notice = null;
+  if (!state.live) state.now = Date.parse(example.now);
   if (location.hash.includes("f=")) history.replaceState(null, "", location.pathname);
 }
 
@@ -228,11 +230,16 @@ async function start(): Promise<boolean> {
   state.fixed = linked = null;
   state.typed = {};
   state.scale = 0;
+  if (!state.live) state.now = Date.parse(example.now);
   if (!shared) return load("26", useDefault);
   const link = shared;
   Object.assign(state, { fuel: link.fuel, litres: link.litres, perKm: link.perKm, from: link.from, to: link.to });
   if (link.km !== null) state.typed[link.to] = link.km;
-  if (link.seen) state.fixed = linked = { ...link.seen, by: "link" };
+  if (link.seen) {
+    state.fixed = linked = { ...link.seen, by: "link" };
+    // L'âge des prix du lien se compte d'aujourd'hui, même sans l'API ; seul l'exemple se lit à sa date.
+    state.now = Date.now();
+  }
   if (!state.stations.some((s) => s.id === link.from)) Object.assign(state, { stations: [], live: false });
   writeSettings();
   return load(link.department!, () => {
