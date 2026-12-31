@@ -83,8 +83,9 @@ function announce(m: view.Model): void {
 
 const figures = document.querySelector<HTMLDetailsElement>(".figures")!;
 const more = $<HTMLDetailsElement>("suite");
-/** Ce qui dépend des kilomètres. Un volet fermé attend d'être ouvert pour être écrit. */
-function renderTrip(): view.Model {
+/** Ce qui dépend des kilomètres. Un volet fermé attend d'être ouvert pour être écrit ; opening est celui qui va s'ouvrir. */
+function renderTrip(opening?: HTMLDetailsElement): view.Model {
+  const open = (details: HTMLDetailsElement) => details.open || details === opening;
   const m = view.model(state);
   state.scale = m.scale;
   const sign = view.sign(m);
@@ -94,13 +95,13 @@ function renderTrip(): view.Model {
   swap("encart", view.aside(m));
   swap("route", view.road(m));
   swap("note-km", view.kmNote(m));
-  if (figures.open) swap("tableau", view.table(m));
+  if (open(figures)) swap("tableau", view.table(m));
   swap("liste-avant", state.live ? view.listHead(m) : `<p class="empty">${source.phase === "error" ? t.noList : t.waiting}</p>`);
   fill("mieux", view.ways(m, 0, view.LONG));
   const rest = m.rows.length - view.LONG;
   more.hidden = rest <= 0;
   if (rest > 0) swap("suite-titre", t.others(rest));
-  fill("reste", more.open ? view.ways(m, view.LONG) : []);
+  fill("reste", open(more) ? view.ways(m, view.LONG) : []);
 
   cursor.max = String(m.scale);
   cursor.value = String((m.km ?? 0) / 1000);
@@ -128,8 +129,11 @@ function render(spoken = false): void {
   $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
   if (spoken) announce(m);
 }
-figures.addEventListener("toggle", () => renderTrip());
-more.addEventListener("toggle", () => renderTrip());
+for (const details of [figures, more]) {
+  // Écrit dès le clic : « toggle » n'arrive qu'après l'ouverture, qui montrerait un volet vide. Il reste utile aux autres façons d'ouvrir.
+  details.querySelector("summary")!.addEventListener("click", () => { if (!details.open) renderTrip(details); });
+  details.addEventListener("toggle", () => renderTrip());
+}
 
 const complain = (input: HTMLInputElement, message: string | null) => {
   $(`${input.id}-erreur`).textContent = message ?? "";
