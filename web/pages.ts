@@ -97,7 +97,7 @@ ${field("cout", fr ? "Coût au kilomètre (hypothèse à ajuster)" : "Cost per k
 <ul id="resultats" class="results"></ul><p id="recherche-etat" class="hint" role="status"></p></div>
 <fieldset disabled><legend>${fr ? "Carburant" : "Fuel"}</legend><div id="carburants" class="fuels">${view.fuels(state)}</div></fieldset>
 <fieldset disabled><div class="field"><label for="depart">${fr ? "Station de départ" : "Starting station"}</label><select id="depart">${view.origins(state, [stations[0]!])}</select></div></fieldset>
-<h3>${fr ? "Où aller, du meilleur solde au moins bon" : "Where to go, best balance first"}</h3>
+<h3 id="titre-liste">${t.ranking}</h3>
 <div id="liste"><div id="liste-avant"><p class="empty">${t.noList}</p></div><ol id="mieux" class="ways"></ol>
 <details id="suite" hidden><summary id="suite-titre"></summary><ol id="reste" class="ways" start="${view.LONG + 1}"></ol></details><div id="liste-suite"></div></div>
 <p><a id="csv" class="link" href="${BASE}api/v1/departments/26/stations.csv" download>${fr ? "Télécharger le CSV" : "Download CSV"}</a> <span class="hint">${fr ? "Tous les prix du département." : "Every price in the department."}</span></p>
@@ -158,7 +158,7 @@ export function method(lang: Lang, stations: Station[], now: string): string {
 <p>Le site ne connaît pas votre route. Sans saisie, il compte l'aller-retour à vol d'oiseau entre les deux stations. C'est un minimum, d'où la mention « au mieux ». Dès que vous donnez vos kilomètres, ils le remplacent, pour cette station seulement. Ils peuvent être plus courts si la station est déjà sur votre trajet.</p>
 <p>Le temps passé, les péages et les sorties d'autoroute ne sont pas comptés.</p>
 <h2>Le classement</h2>
-<p>Les stations moins chères situées à 10 km ou moins sont triées par solde, pas par prix. À solde égal, la plus proche passe devant. Si le meilleur solde est nul ou négatif, aucune n'est recommandée. Restent hors classement :</p>
+<p>Les stations moins chères situées à 10 km ou moins sont triées par solde, pas par prix. À solde égal, la plus proche passe devant. Si le meilleur solde est nul ou négatif, aucune n'est recommandée. Si le départ n'a pas de prix valable, aucun solde n'est calculé : les stations proches sont triées par prix, puis par distance. Restent hors classement :</p>
 <ul><li>les stations fermées, en rupture ou qui ne vendent pas ce carburant ;</li><li>les prix de plus de 30 jours (un avertissement apparaît dès 7 jours) ;</li>
 <li>les prix inhabituels : plus d'un tiers sous la médiane nationale, ou plus de moitié au-dessus. Ils sont montrés tels quels, sans correction ;</li><li>les stations d'autoroute, qui ne peuvent servir que de départ.</li></ul>
 <h2>Les données</h2>
@@ -183,7 +183,7 @@ export function method(lang: Lang, stations: Station[], now: string): string {
 <p>The site does not know your route. Until you enter something, it counts the straight-line round trip between the two stations. That is a minimum, hence “at best”. Once you give your own kilometres, they replace it, for that station only. They can be shorter if the station is already on your way.</p>
 <p>Time, tolls and motorway exits are not counted.</p>
 <h2>Ranking</h2>
-<p>Cheaper stations within 10 km are sorted by balance, not by price. When balances are equal, the closer one comes first. If the best balance is zero or negative, none is recommended. Not ranked:</p>
+<p>Cheaper stations within 10 km are sorted by balance, not by price. When balances are equal, the closer one comes first. If the best balance is zero or negative, none is recommended. If the start has no valid price, no balance is worked out: nearby stations are sorted by price, then by distance. Not ranked:</p>
 <ul><li>stations that are closed, out of stock or do not sell this fuel;</li><li>prices more than 30 days old (a warning appears after 7 days);</li>
 <li>unusual prices: more than a third below the national median, or more than half above it. They are shown as they are, not corrected;</li><li>motorway stations, which can only be a starting point.</li></ul>
 <h2>Data</h2>

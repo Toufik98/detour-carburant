@@ -1,4 +1,4 @@
-import { defaultOrigin, exclusion, type Fuel, rank, type Station } from "./detour.ts";
+import { defaultOrigin, type Fuel, invalid, proposed, rank, type Station } from "./detour.ts";
 import { decode, encode, LIMITS, readNumber, type SeenPrice, type Shared } from "./link.ts";
 import { type Lang, plain, TEXT } from "./text.ts";
 import * as view from "./view.ts";
@@ -24,6 +24,8 @@ const source: view.Source = { phase: "example", fileTime: example.now, stale: fa
 let department = "26";
 /** Commune affichée dans la liste des départs. */
 let town: { postcode: string; key: string } | null = null;
+/** Vrai si le visiteur ou son lien a choisi le départ : le site n'en change plus de lui-même. */
+let picked = false;
 let places: Place[] | null = null;
 let shared: Shared | null = null;
 /** Prix du lien ouvert, repris si le visiteur efface ceux qu'il a saisis. */
@@ -31,6 +33,12 @@ let linked: view.State["fixed"] = null;
 let request = 0;
 
 const fold = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Départs offerts : ceux de la commune, et celui que le site a trouvé à côté. */
+const offered = () => {
+  const found = here();
+  const from = state.stations.find((s) => s.id === state.from);
+  return from && town && !found.includes(from) ? [from, ...found] : found;
+};
 const here = () => state.stations.filter((s) => town && s.postcode === town.postcode && fold(s.city) === town.key);
 
 // ------------------------------------------------------------------ affichage
@@ -99,7 +107,8 @@ function renderTrip(opening?: HTMLDetailsElement): view.Model {
   if (open(figures)) swap("tableau", view.table(m));
   swap("liste-avant", state.live ? view.listHead(m) : `<p class="empty">${source.phase === "error" ? t.noList : t.waiting}</p>`);
   fill("mieux", view.ways(m, 0, view.LONG));
-  const rest = m.rows.length - view.LONG;
+  $("titre-liste").textContent = m.near ? t.around : t.ranking;
+  const rest = (m.near ?? m.rows).length - view.LONG;
   more.hidden = rest <= 0;
   if (rest > 0) swap("suite-titre", t.others(rest));
   fill("reste", open(more) ? view.ways(m, view.LONG) : []);
@@ -122,7 +131,7 @@ function render(spoken = false): void {
   swap("etat", view.status(source, m));
   swap("totems", view.totems(m));
   swap("carburants", view.fuels(state));
-  swap("depart", view.origins(state, here()));
+  swap("depart", view.origins(state, offered()));
   swap("liste-suite", state.live ? view.listTail(m, here()) : "");
   $("reponse").dataset.phase = source.phase;
   if (source.phase !== "loading") delete document.documentElement.dataset.link;
@@ -190,15 +199,28 @@ const retryButton = () => document.querySelector<HTMLElement>('[data-action="ret
 
 const best = () => {
   const from = state.stations.find((s) => s.id === state.from);
-  return from ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, state.typed)[0]?.id ?? null : null;
+  return from && !invalid(from, state.fuel, state.now) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, state.typed)[0]?.id ?? null : null;
 };
 function setTown(station: Station | undefined): void {
   if (station) town = { postcode: station.postcode, key: fold(station.city) };
 }
-function chooseOrigin(id: string | null): void {
+/** Départ choisi par le visiteur. */
+function chooseOrigin(id: string): void {
+  picked = true;
   state.from = id;
   state.to = best();
-  setTown(state.stations.find((s) => s.id === id));
+  if (!here().some((s) => s.id === id)) setTown(state.stations.find((s) => s.id === id));
+}
+/** Départ choisi par le site dans la commune affichée, ou au plus près : la page dit alors pourquoi. */
+function propose(): void {
+  picked = false;
+  const inside = here();
+  const found = proposed(state.stations, inside, state.fuel, state.now, state.from);
+  state.from = found?.id ?? null;
+  state.to = best();
+  if (!inside[0] || (found && inside.includes(found))) return;
+  const name = (s: Station) => `${view.escape(s.postcode)} <span class="town">${view.escape(s.city)}</span>`;
+  source.notice ??= found ? t.elsewhere(name(inside[0]), name(found)) : t.nowhere(name(inside[0]));
 }
 
 function clearHand(): void {
@@ -219,14 +241,15 @@ function leaveLink(): void {
 }
 
 function useDefault(): void {
-  chooseOrigin(defaultOrigin(state.stations, state.fuel, state.now)?.id ?? null);
-  if (!state.from) town = { postcode: "26000", key: "valence" };
+  town = { postcode: "26000", key: "valence" };
+  state.from = defaultOrigin(state.stations, state.fuel, state.now)?.id ?? null;
+  propose();
 }
 
 async function start(): Promise<boolean> {
   const read = decode(location.hash);
   shared = read === "broken" ? null : read;
-  source.notice = read === "broken" ? "broken" : null;
+  source.notice = read === "broken" ? t.broken : null;
   state.fixed = linked = null;
   state.typed = {};
   state.scale = 0;
@@ -246,8 +269,9 @@ async function start(): Promise<boolean> {
     const from = state.stations.find((s) => s.id === link.from);
     const to = state.stations.find((s) => s.id === link.to);
     setTown(from);
+    picked = true;
     if (from && to) return;
-    source.notice = link.seen ? "seenGone" : "replaced";
+    source.notice = link.seen ? t.seenGone : t.replaced;
     if (link.seen) return;
     if (from) state.to = best();
     else useDefault();
@@ -320,7 +344,7 @@ function showAnswer(): void {
 }
 
 document.addEventListener("click", (event) => {
-  const button = (event.target as Element).closest<HTMLElement>("[data-to],[data-action]");
+  const button = (event.target as Element).closest<HTMLElement>("[data-from],[data-to],[data-action]");
   if (!button) return;
   if (button.dataset.action === "retry") {
     // Le bouton disparaît pendant l'essai : le focus attend sur le verdict, puis revient au bouton si l'essai échoue.
@@ -336,9 +360,10 @@ document.addEventListener("click", (event) => {
     render(true);
     $("verdict").focus();
   }
-  if (button.dataset.to) {
+  if (button.dataset.from || button.dataset.to) {
     leaveLink();
-    state.to = button.dataset.to;
+    if (button.dataset.from) chooseOrigin(button.dataset.from);
+    else state.to = button.dataset.to!;
     state.scale = 0;
     render(true);
     // En deux colonnes, ne bouger que si le bouton a disparu.
@@ -349,7 +374,8 @@ document.addEventListener("click", (event) => {
 $("carburants").addEventListener("change", (event) => {
   leaveLink();
   state.fuel = (event.target as HTMLInputElement).value as Fuel;
-  state.to = best();
+  if (picked || !state.live) state.to = best();
+  else propose();
   state.scale = 0;
   render(true);
   $("carburants").querySelector<HTMLInputElement>(":checked")?.focus();
@@ -402,10 +428,8 @@ function choosePlace(place: Place): void {
   leaveLink();
   const choose = () => {
     town = { postcode: place.postcode, key: fold(place.city) };
-    const priced = here().filter((s) => s.fuels[state.fuel].status === "priced");
-    const first = priced.find((s) => !exclusion(s, state.fuel, state.now)) ?? priced.find((s) => exclusion(s, state.fuel, state.now) !== "closed");
-    state.from = first?.id ?? null;
-    state.to = best();
+    state.from = null;
+    propose();
   };
   void load(place.department, choose, name).then((done) => {
     if (!done) retryButton()?.focus();

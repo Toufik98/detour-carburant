@@ -8,6 +8,9 @@
 - Recherche : compte affiché et suite. Saisie à la main offerte dans toutes les pannes. Feuille d'impression. Curseur plus rapide.
 - Aucun verdict favorable avec une station absente du fichier, sans prix actuel ou dont le prix a plus de 30 jours. Sur téléphone, la réponse revient à l'écran après le choix d'une commune.
 - Lien ouvert pendant une panne de l'API : le calcul est donné comme fait avec les prix du lien, à vérifier. L'âge de ces prix se compte du jour de l'ouverture.
+- Départ proposé par le site : toujours une station au prix valable, dans la commune ou au plus près à 10 km ; sinon la page dit qu'il n'y en a pas.
+- Départ fermé, sans prix ou au prix de plus de 30 jours : aucun solde ; les stations proches sont données par prix puis distance, à prendre comme départ ou comme arrivée.
+- Lien de plus de 30 jours : la page met en cause ses prix, pas la station, et propose les prix actuels.
 
 ### Limites connues, laissées pour plus tard
 - Avec plus de 100 stations dépliées, chaque chiffre saisi dans « Litres » réécrit toute la liste : près d'une seconde sur un téléphone lent.

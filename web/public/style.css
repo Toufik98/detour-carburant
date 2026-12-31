@@ -178,6 +178,9 @@ h3 { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
 
 .way { display: grid; grid-template-columns: minmax(1.6rem, max-content) minmax(0, 1fr) minmax(min-content, auto); gap: .1rem .5rem; width: 100%; padding: .75rem .9rem .6rem .5rem; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; line-height: 1.25; text-align: left; cursor: pointer; }
 .way[aria-pressed=true] { background: var(--deep); box-shadow: inset .3rem 0 var(--yellow); }
+.near { padding: .75rem .9rem .3rem .5rem; border-top: 1px solid var(--line); line-height: 1.25; }
+.pick { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.pick [aria-pressed=true] { color: inherit; text-decoration: none; }
 .rank { white-space: nowrap; grid-row: span 3; font-weight: 800; color: var(--soft); text-align: center; }
 .where span { display: block; color: var(--soft); font-size: .875rem; }
 .amount { text-align: right; font-size: 1.2rem; font-weight: 900; white-space: nowrap; }
@@ -250,7 +253,7 @@ h3 { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
 /* Noir sur blanc : les fonds ne s'impriment pas, donc rien ne doit en dépendre. */
 @media print {
   :root { --asphalt: #fff; --deep: #fff; --line: #767676; --white: #000; --soft: #333; --yellow: #000; --gain: #000; --loss: #000; color-scheme: light; }
-  .skip, .lang, .actions, .status .link, .aside .link, #lien, #lien-etat, #minimum, #manuel, #choisir > .field, #choisir > fieldset, #choisir > p, .noscript { display: none; }
+  .skip, .lang, .actions, .pick, .status .link, .aside .link, #lien, #lien-etat, #minimum, #manuel, #choisir > .field, #choisir > fieldset, #choisir > p, .noscript { display: none; }
   .top, main, .foot { max-width: none; padding-inline: 0; }
   .layout { display: block; }
   .choose { margin-top: 1.5rem; }
