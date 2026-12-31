@@ -125,7 +125,10 @@ test("D6, prix hors norme", async ({ page }) => {
   await expect(page.locator(".totem-to")).toContainText("BOULEVARD GUSTAVE ANDRE");
   await expect(page.locator(".apart li", { hasText: "162 AVENUE DE PROVENCE" })).toHaveText(/0,900\s€ du 31 déc\. Prix inhabituel, non classé/);
   await serve(page, "75");
+  // Son prix a aussi plus de 30 jours : le site ne la propose pas, le visiteur peut la choisir.
   await choose(page, "Paris");
+  await expect(verdict(page)).toHaveText("Aucun départ au prix valable à 10 km");
+  await page.locator("#depart").selectOption("75007003");
   await expect(page.locator(".totem-from")).toContainText("Prix inhabituel, non classé");
   await expect(page.locator(".totem-from .price")).toContainText("2,900");
 });
@@ -137,7 +140,7 @@ for (const [code, city, until] of [["11", "Narbonne", "1er janvier 2027"], ["18"
     await choose(page, city);
     await expect(page.locator("#liste .way")).toHaveCount(0);
     await expect(page.locator(".apart li")).toContainText(`Fermeture annoncée${until && ` jusqu'au ${until}`}`);
-    await expect(verdict(page)).toHaveText("Choisissez une station de départ qui affiche un prix.");
+    await expect(verdict(page)).toHaveText("Aucun départ au prix valable à 10 km");
   });
 }
 
@@ -156,7 +159,7 @@ test("D9, ruptures", async ({ page }) => {
   await page.getByRole("radio", { name: "SP95" }).check();
   await expect(page.locator(".apart li")).toContainText("Rupture signalée le 31 décembre");
   await page.getByRole("radio", { name: "GPLc" }).check();
-  await expect(page.locator(".totem-from")).toContainText("Carburant non vendu ici");
+  await expect(page.locator("#depart option", { hasText: "Carburant non vendu ici" })).toHaveCount(1);
   await page.unrouteAll();
   await page.goto("./");
   await expect(page.locator(".apart li", { hasText: "Quartier les Rollands" })).not.toContainText("Rupture");
@@ -364,6 +367,10 @@ test("B1, le destinataire lit l'âge et l'avertissement de l'expéditeur", async
   await serve(page, "26", old);
   await open(page);
   await page.getByRole("radio", { name: "GPLc" }).check();
+  // Le site propose un départ au prix valable : l'ancien est un choix du visiteur.
+  await expect(page.locator(".totem-from")).not.toContainText("Prix trop ancien");
+  await page.locator("#depart").selectOption("26000013");
+  await page.locator('#mieux [data-to="26000020"]').click();
   const totems = narrow(await page.locator("#totems").innerText());
   expect(totems).toContain("Déclaré le 8 oct. à 09:44 Prix trop ancien, non classé");
   expect(totems).toContain("Prix déclaré il y a 7 jours. Vérifiez avant de partir.");
@@ -382,7 +389,7 @@ test("B1, le destinataire lit l'âge et l'avertissement de l'expéditeur", async
   await other.unrouteAll();
   await other.route("**/api/**", (route) => route.abort());
   await other.reload();
-  await expect(other.locator("#etat")).toContainText("Prix actuels indisponibles");
+  await expect(other.locator(".caution")).toContainText("Prix actuels indisponibles");
   for (const part of ["Déclaré le 8 oct. à 09:44", "Prix trop ancien, non classé", "Prix déclaré il y a 7 jours"]) await expect(other.locator("#totems")).toContainText(part);
   await fresh.close();
 });
@@ -709,8 +716,10 @@ test("prix de plus de 30 jours : aucun gain annoncé, même sans l'API", async (
   const swapped = old.replace(/u=(.*)~(.*)/, "u=$2~$1");
   for (const down of [false, true]) {
     if (down) await page.route("**/api/**", (route) => route.abort());
-    for (const [link, text] of [[old, "Aucun détour utile : prix déclaré il y a plus de 30 jours"], [swapped, "Départ à changer : prix déclaré il y a plus de 30 jours"],
-      [old.replace(/&u=.*/, ""), "Départ à changer : date du prix inconnue"]] as const) {
+    // Avec l'API, les deux stations ont un prix actuel valable : seul le lien est en cause.
+    for (const [link, text] of down ? [[old, "Aucun détour utile : prix déclaré il y a plus de 30 jours"], [swapped, "Départ à changer : prix déclaré il y a plus de 30 jours"],
+      [old.replace(/&u=.*/, ""), "Départ à changer : date du prix inconnue"]] as const
+      : [[old, "Prix du lien trop anciens"], [swapped, "Prix du lien trop anciens"], [old.replace(/&u=.*/, ""), "Prix du lien sans date"]] as const) {
       await page.goto("about:blank");
       await page.goto(`./${from("26000013", "26000014", link)}`);
       await expect(page.locator("#reponse")).toHaveAttribute("data-phase", down ? "error" : "ready");
@@ -766,4 +775,132 @@ test("sans verdict, pas de volet de calcul vide", async ({ page }) => {
   await expect(page.locator(".figures")).toBeHidden();
   await page.getByRole("button", { name: "Utiliser les prix actuels" }).click();
   await expect(page.locator(".figures")).toBeVisible();
+});
+
+/** Bandol et ses voisines, relevées dans le fichier du 31 décembre 2026 à 11:40 : numéro, commune, adresse, position, Gazole, GPLc. */
+const BANDOL = ([
+  ["83150001", "Bandol", "1103 Avenue Dei Reganeu", 43.15392, 5.74431, 1.889, "2026-12-23T12:07:31+01:00"],
+  ["83150002", "BANDOL", "6 Route du Beausset", 43.14936, 5.76446, 1.889, "2026-12-31T09:00:05+01:00"],
+  ["83150003", "BANDOL", "CAPITAINERIE DU PORT", 43.134082, 5.757068, 2.81, "2026-09-24T15:40:56+02:00"],
+  ["83110002", "Sanary-sur-Mer", "255 Rte de Bandol, RN559", 43.124086, 5.790495, 1.86, "2026-12-31T00:01:00+01:00"],
+  ["83190001", "OLLIOULES", "55 Chemin de la Bouyère", 43.12487, 5.87574, 1.881, "2026-12-30T22:43:00+01:00", 1.049],
+  ["83190004", "Ollioules", "427 Avenue de la Résistance", 43.133, 5.846, 1.899, "2026-12-18T20:00:00+01:00"],
+  ["83270003", "Saint-Cyr-sur-Mer", "ZAC DES PRADEAUX", 43.183229, 5.695113, 1.879, "2026-12-31T08:16:13+01:00"],
+] as const).map(([id, city, address, lat, lon, gazole, updated_at, lpg]): Station => ({
+  id, city, address, lat, lon, postcode: id.slice(0, 5), motorway: false, closure: null,
+  fuels: { ...Object.fromEntries(["E10", "SP95", "SP98", "E85"].map((fuel) => [fuel, { status: "not_sold" }])), Gazole: { status: "priced", price: gazole, updated_at, outlier: false },
+    GPLc: lpg ? { status: "priced", price: lpg, updated_at, outlier: false } : { status: "not_sold" } } as Station["fuels"],
+}));
+async function bandol(page: Page, change: (s: Station) => Station = (s) => s): Promise<void> {
+  await page.route("**/api/v1/departments/83/stations", (route) => route.fulfill({ json: { department: "83", file_time: cases.now, stations: BANDOL.map(change) } }));
+  await page.route("**/api/v1/places", (route) => route.fulfill({ json: [{ postcode: "83150", city: "BANDOL", department: "83", stations: 3 }] }));
+}
+const aged = (s: Station): Station => s.postcode === "83150" ? { ...s, fuels: { ...s.fuels, Gazole: { ...s.fuels.Gazole, updated_at: "2026-09-24T15:40:56+02:00" } } } : s;
+
+test("départ proposé : un prix valable, dans la commune ou au plus près, et la page le dit", async ({ page }) => {
+  await bandol(page, aged);
+  await open(page);
+  await choose(page, "bandol");
+  await expect(page.locator(".totem-from")).toContainText("255 Rte de Bandol, RN559");
+  await expect(page.locator("#etat")).toContainText(/Aucun prix valable pour ce carburant à 83150 Bandol\s: départ proposé à la station la plus proche qui en a un, à 83110 Sanary-sur-Mer\./i);
+  await expect(page.locator("#depart option:checked")).toContainText("255 Rte de Bandol, RN559");
+  // Les stations de la commune restent offertes, avec leur état.
+  await expect(page.locator("#depart option", { hasText: "CAPITAINERIE" })).toContainText("Prix trop ancien");
+});
+
+test("départ proposé en GPLc : le carburant change, le départ aussi", async ({ page }) => {
+  await bandol(page);
+  await open(page);
+  await choose(page, "bandol");
+  await expect(page.locator(".totem-from")).toContainText("1103 Avenue Dei Reganeu");
+  await expect(page.locator("#etat")).not.toContainText("Aucun prix valable");
+  await page.getByRole("radio", { name: "GPLc" }).check();
+  await expect(page.locator(".totem-from")).toContainText("55 Chemin de la Bouyère");
+  await expect(page.locator("#etat")).toContainText(/à 83150 Bandol\s: départ proposé .*, à 83190 Ollioules\./i);
+  await page.getByRole("radio", { name: "Gazole" }).check();
+  await expect(page.locator(".totem-from")).toContainText("1103 Avenue Dei Reganeu");
+});
+
+test("aucun prix valable à 10 km : la commune reste, et la page le dit", async ({ page }) => {
+  await bandol(page, (s) => s.postcode === "83150" ? aged(s) : { ...s, closure: { type: "permanent", from: null, until: null } });
+  await open(page);
+  await choose(page, "bandol");
+  await expect(page.locator("#depart")).toBeFocused();
+  await expect(verdict(page)).toHaveText("Aucun départ au prix valable à 10 km");
+  await expect(page.locator("#etat")).toContainText(/Aucun prix valable pour ce carburant à 83150 Bandol, ni à 10 km\./i);
+  await expect(page.locator("#depart option")).toHaveCount(4);
+  await expect(page.locator(".totem-from .price")).toContainText("Pas de prix");
+});
+
+const nothingComputed = async (page: Page) => {
+  await expect(page.locator("#calcul")).toBeEmpty();
+  await expect(page.locator("#encart")).toBeEmpty();
+  await expect(page.locator(".amount, #reponse .gain, #choisir .gain, #route .zone-gain").filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator("#choisir")).not.toContainText(/au mieux|solde au moins bon|même prix ou plus/i);
+};
+test("départ trop ancien choisi par le visiteur : prix et distances, aucun solde", async ({ page }) => {
+  await bandol(page);
+  await open(page);
+  await choose(page, "bandol");
+  await page.locator("#depart").selectOption("83150003");
+  await expect(verdict(page)).toHaveText("Départ à changer : prix déclaré il y a plus de 30 jours");
+  await nothingComputed(page);
+  await expect(page.getByRole("heading", { name: "Stations proches, par prix puis par distance" })).toBeVisible();
+  // Prix d'abord ; à prix égal, 1,889 €, la plus proche.
+  await expect(page.locator("#mieux .where > span")).toHaveText(["255 Rte de Bandol, RN559", "ZAC DES PRADEAUX", "55 Chemin de la Bouyère", "6 Route du Beausset", "1103 Avenue Dei Reganeu", "427 Avenue de la Résistance"]);
+  await expect(page.locator("#mieux li").first()).toContainText(/1,860\s€ du 31 déc\. à 2,9\skm à vol d'oiseau/);
+  // Arrivée : elle s'affiche, toujours sans calcul.
+  await page.getByRole("button", { name: "Y aller 255 Rte de Bandol" }).click();
+  await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol, RN559");
+  await expect(verdict(page)).toHaveText(/^Départ à changer/);
+  await nothingComputed(page);
+  // Départ : le calcul reprend.
+  await page.getByRole("button", { name: "En partir 6 Route du Beausset" }).click();
+  await expect(page.locator(".totem-from")).toContainText("6 Route du Beausset");
+  await expect(verdict(page)).toHaveText(/^Rentable sous|^Un aller-retour/);
+  await expect(page.getByRole("heading", { name: "Où aller, du meilleur solde au moins bon" })).toBeVisible();
+});
+
+test("départ fermé ou trop ancien venu d'un lien : aucun solde, liste utilisable à 360 px", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  for (const [change, text] of [[{ closure: { type: "permanent", from: null, until: null } }, "Départ à changer : fermée définitivement"], [{}, "Départ à changer : prix déclaré il y a plus de 30 jours"]] as const) {
+    await serve(page, "26", (s) => s.id !== "26000013" ? s : { ...s, ...change, fuels: { ...s.fuels, Gazole: { ...s.fuels.Gazole, updated_at: "2026-11-01T08:00:00+01:00" } } });
+    for (const lang of ["", "en/"]) {
+      await page.goto("about:blank");
+      await open(page, `${lang}${from("26000013", "26000014")}`);
+      if (!lang) await expect(verdict(page)).toHaveText(text);
+      await nothingComputed(page);
+      await expect(page.locator("#mieux .near")).toHaveCount(7);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      expect(await page.locator("#mieux button").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 43.5).length)).toBe(0);
+    }
+  }
+});
+
+test("lien de plus de 30 jours, prix actuels valables : le lien est en cause, pas le départ", async ({ page }) => {
+  const base = from("26000013", "26000014", "&p=1998-1700&d=2026-11-30T10:00");
+  for (const [dates, text] of [["&u=2026-11-20T08:00:00Z~2026-11-30T08:00:00Z", "Prix du lien trop anciens"], ["&u=2026-12-30T08:00:00Z~2026-10-01T08:00:00Z", "Prix du lien trop anciens"], ["", "Prix du lien sans date"]] as const) {
+    await page.goto("about:blank");
+    await open(page, base + dates);
+    await expect(verdict(page)).toHaveText(text);
+    await expect(page.locator("#calcul")).not.toContainText("€");
+    const button = page.getByRole("button", { name: "Utiliser les prix actuels" });
+    await expect(button).toHaveCount(1);
+    await expect(page.locator(".sign + #calcul button")).toHaveCount(1);
+    await button.click();
+    await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
+    await expect(verdict(page)).toBeFocused();
+  }
+});
+
+for (const lang of ["", "en/"]) test(`panne : « prix actuels indisponibles » une seule fois ${lang}`, async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  for (const link of [LINK, LINK.replace("2026-12-30T23", "2026-10-01T23")]) {
+    await page.goto("about:blank");
+    await page.goto(`./${lang}${link}`);
+    await expect(page.locator(".caution")).toBeVisible();
+    // Sans l'annonce, réservée aux lecteurs d'écran, qui la répète exprès.
+    const text = await page.locator("#reponse").evaluate((node) => [...node.children].filter((e) => e.id !== "annonce").map((e) => (e as HTMLElement).innerText).join(" "));
+    expect(text.match(lang ? /current prices unavailable/gi : /prix actuels indisponibles/gi)).toHaveLength(1);
+  }
 });

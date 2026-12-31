@@ -78,14 +78,21 @@ export function distanceKm(a: Station, b: Station): number | null {
 export const age = (state: FuelState, now: number): number | null =>
   state.updated_at ? now - Date.parse(state.updated_at) : null;
 
-/** Raison pour laquelle une station n'est pas proposée comme destination. */
-export function exclusion(station: Station, fuel: Fuel, now: number): Exclusion | null {
+/** Raison pour laquelle le prix d'une station ne permet aucun calcul, au départ comme à l'arrivée. */
+export function invalid(station: Station, fuel: Fuel, now: number): "closed" | "shortage" | "not_sold" | "unknown" | "too_old" | null {
   const state = station.fuels[fuel];
   if (station.closure && (station.closure.until === null || Date.parse(station.closure.until) > now)) return "closed";
   if (state.status !== "priced") return state.status;
-  if (state.outlier) return "outlier";
   const old = age(state, now);
-  if (old === null || old > MAX_AGE) return "too_old";
+  return old === null || old > MAX_AGE ? "too_old" : null;
+}
+
+/** Raison pour laquelle une station n'est pas proposée comme destination. */
+export function exclusion(station: Station, fuel: Fuel, now: number): Exclusion | null {
+  const why = invalid(station, fuel, now);
+  if (why && why !== "too_old") return why;
+  if (station.fuels[fuel].outlier) return "outlier";
+  if (why) return why;
   if (station.motorway) return "motorway";
   return station.lat === null ? "no_position" : null;
 }
@@ -115,6 +122,33 @@ export const recommended = (rows: Row[]): Row | null => (rows[0] && rows[0].bala
 /** À prix égal, l'étiquette « La moins chère » va à la mieux classée. */
 export const cheapest = (rows: Row[]): Row | null =>
   rows.reduce<Row | null>((best, row) => (!best || row.price < best.price ? row : best), null);
+
+export interface Near { id: string; price: number; km: number }
+/** Autour d'un départ sans prix valable : rien à calculer, seulement les prix des autres, puis leur distance à vol d'oiseau. */
+export function around(stations: Station[], origin: Station, fuel: Fuel, now: number): Near[] {
+  return stations.flatMap((s): Near[] => {
+    const km = distanceKm(origin, s);
+    return s.id === origin.id || exclusion(s, fuel, now) || km === null || km > RADIUS_KM ? []
+      : [{ id: s.id, price: thousandths(s.fuels[fuel].price!), km: thousandths(km) }];
+  }).sort((a, b) => a.price - b.price || a.km - b.km || Number(a.id) - Number(b.id));
+}
+
+/** Départ proposé dans une commune : jamais un prix sans valeur. La station déjà choisie si elle convient, une autre de la commune,
+ * sinon la plus proche à 10 km. null s'il n'y en a aucune. */
+export function proposed(stations: Station[], town: Station[], fuel: Fuel, now: number, kept: string | null = null): Station | null {
+  const valid = town.filter((s) => !invalid(s, fuel, now));
+  const inside = valid.find((s) => s.id === kept) ?? valid.find((s) => !exclusion(s, fuel, now)) ?? valid[0];
+  if (inside) return inside;
+  let [nearest, least]: [Station | null, number] = [null, RADIUS_KM];
+  for (const s of stations) {
+    if (exclusion(s, fuel, now)) continue;
+    for (const from of town) {
+      const km = distanceKm(from, s);
+      if (km !== null && (km < least || (km === least && !nearest))) [nearest, least] = [s, km];
+    }
+  }
+  return nearest;
+}
 
 /** Départ proposé sans saisie : 26000013, sinon la station suivante du même code postal au prix récent. */
 export function defaultOrigin(stations: Station[], fuel: Fuel, now: number, first = "26000013", postcode = "26000"): Station | null {
