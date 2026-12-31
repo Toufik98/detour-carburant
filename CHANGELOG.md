@@ -1,5 +1,11 @@
 # Changements
 
+## 1.0.2
+- Vol d'oiseau encore inconnu, lien ouvert ou API en panne : plus aucun « Vous gagnez ». La page dit qu'elle vérifie la distance, puis donne le verdict ; en panne, elle donne le seuil et dit que la distance n'est pas vérifiée.
+- « Rentable seulement si la station est sur votre trajet » n'est dit que si un aller-retour exprès ne rapporte pas. Sinon le seuil reste affiché.
+- Changement de carburant : le départ proposé ne dépend plus des carburants vus avant. Si l'arrivée est choisie et le trajet valable, le départ est gardé, et la page le dit.
+- Recherche pendant une coupure : une seule requête et un seul nouvel essai, quel que soit le nombre de lettres tapées.
+
 ## 1.0.1
 - Arrivée choisie alors que le départ n'est pas valable : gardée quand le départ change, si elle est à 10 km au plus du nouveau. Sinon la mieux classée la remplace, et la page le dit.
 - Lien ancien : la page met en cause ses prix dès l'ouverture et pendant une panne, sans accuser la station.

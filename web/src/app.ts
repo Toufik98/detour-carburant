@@ -26,6 +26,8 @@ let department = "26";
 let town: { postcode: string; key: string } | null = null;
 /** Vrai si le visiteur ou son lien a choisi le départ : le site n'en change plus de lui-même. */
 let picked = false;
+/** Vrai si la commune affichée est celle de l'accueil, dont le départ a sa propre règle. */
+let home = false;
 /** Vrai si l'arrivée vient du visiteur ou de son lien, pas du classement. */
 let aimed = false;
 let places: Place[] | null = null;
@@ -147,6 +149,7 @@ function forgetKm(): void {
 
 /** Tout l'écran, après un changement de prix, de station ou de réglage. */
 function render(spoken = false): void {
+  state.checking = source.phase === "loading" && !state.live;
   forgetKm();
   const m = renderTrip();
   swap("etat", view.status(source, m));
@@ -236,7 +239,9 @@ function goToBest(): void {
   state.to = valid(from) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, view.rankKm(state))[0]?.id ?? null : null;
 }
 function setTown(station: Station | undefined): void {
-  if (station) town = { postcode: station.postcode, key: fold(station.city) };
+  if (!station) return;
+  town = { postcode: station.postcode, key: fold(station.city) };
+  home = false;
 }
 const chosen = () => (aimed ? find(state.to) : undefined);
 /** Arrivée à garder si le départ change : celle choisie alors que le départ n'avait pas de prix valable. */
@@ -266,13 +271,18 @@ function chooseOrigin(id: string): void {
   goTo(kept, before);
   if (!here().some((s) => s.id === id)) setTown(state.stations.find((s) => s.id === id));
 }
-/** Départ choisi par le site dans la commune affichée, ou au plus près : la page dit alors pourquoi. */
+/** Départ choisi par le site dans la commune affichée, ou au plus près : la page dit alors pourquoi.
+ * Il ne dépend que de la commune et du carburant, sauf si le visiteur a choisi l'arrivée : le trajet reste alors le sien tant qu'il est valable. */
 function propose(kept?: Station, before = state.from): void {
   picked = false;
   const inside = here();
-  const found = proposed(state.stations, inside, state.fuel, state.now, state.from);
+  const first = home ? defaultOrigin(state.stations, state.fuel, state.now) : null;
+  const best = proposed(state.stations, inside, state.fuel, state.now, first?.id);
+  const now = find(state.from);
+  const found = valid(now) && valid(kept) ? now : best;
   state.from = found?.id ?? null;
-  if (inside[0] && !(found && inside.includes(found))) {
+  if (found !== best) say(t.startKept);
+  else if (inside[0] && !(found && inside.includes(found))) {
     const name = (s: Station) => `${view.escape(s.postcode)} <span class="town">${view.escape(s.city)}</span>`;
     const km = found && Math.min(...inside.map((s) => distanceKm(s, found) ?? Infinity));
     source.notice ??= found ? t.elsewhere(name(inside[0]), name(found), t.crow(kilometres(thousandths(km!), lang))) : t.nowhere(name(inside[0]));
@@ -301,7 +311,7 @@ function leaveLink(): void {
 
 function useDefault(): void {
   town = { postcode: "26000", key: "valence" };
-  state.from = defaultOrigin(state.stations, state.fuel, state.now)?.id ?? null;
+  home = true;
   propose();
 }
 
@@ -463,6 +473,8 @@ $("depart").addEventListener("change", (event) => {
 
 const search = $<HTMLInputElement>("recherche");
 let found: Place[] = [];
+/** Liste des communes en route : les frappes suivantes attendent la même réponse. */
+let coming: Promise<Place[]> | null = null;
 async function look(shown = 6): Promise<void> {
   const wanted = fold(search.value);
   const box = $("resultats");
@@ -475,7 +487,8 @@ async function look(shown = 6): Promise<void> {
   if (!places) {
     $("recherche-etat").textContent = t.waiting;
     try {
-      places = await get<Place[]>("places");
+      coming ??= get<Place[]>("places").finally(() => { coming = null; });
+      places = await coming;
     } catch {
       $("recherche-etat").textContent = t.searchError;
       return;
@@ -503,6 +516,7 @@ function choosePlace(place: Place): void {
   const [kept, before] = [waiting(), state.from];
   const choose = () => {
     town = { postcode: place.postcode, key: fold(place.city) };
+    home = false;
     state.from = null;
     propose(kept, before);
   };
