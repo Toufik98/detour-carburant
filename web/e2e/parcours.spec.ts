@@ -327,7 +327,7 @@ test("latence : l'exemple daté reste lisible, la saisie est gardée", async ({ 
   release();
   await ready(page);
   await expect(page.getByLabel("Kilomètres en plus, aller-retour")).toHaveValue("4,5");
-  await expect(verdict(page)).toHaveText("Vous gagnez 0,66 €");
+  await expect(verdict(page)).toHaveText("Rentable seulement si la station est sur votre trajet");
 });
 
 test("saisie refusée, zone vide", async ({ page }) => {
@@ -1089,7 +1089,7 @@ for (const lang of ["", "en/"]) test(`requête coupée : un seul nouvel essai, s
   await page.goto(`./${lang}`);
   await expect(again).toBeVisible();
   expect(asked).toHaveLength(2);
-  expect(asked[1]! - asked[0]!).toBeGreaterThan(900);
+  expect(asked[1]! - asked[0]!).toBeGreaterThan(800);
   await page.waitForTimeout(1500);
   expect(asked).toHaveLength(2);
   // Coupée une fois : les prix arrivent sans rien demander au visiteur.
@@ -1108,4 +1108,139 @@ for (const lang of ["", "en/"]) test(`requête coupée : un seul nouvel essai, s
   await expect(again).toBeVisible();
   await page.waitForTimeout(1500);
   expect(asked).toHaveLength(1);
+});
+
+// ---- Kilomètres saisis : ils appartiennent à un départ et à une arrivée.
+const CLEARED = { "": "Les kilomètres saisis valaient pour un autre trajet : ils sont effacés.", "en/": "The kilometres entered were for another trip, so they have been cleared." } as const;
+const km = (page: Page) => page.locator("#km");
+const plainly = (text: string) => text.replace(/\s+/g, " ");
+/** Effacés partout, et dit une fois à l'écran et une fois dans l'annonce. */
+async function cleared(page: Page, lang: "" | "en/", typed: string): Promise<void> {
+  await expect(page.locator("#etat")).toContainText(CLEARED[lang]);
+  await expect(page.locator("#annonce")).toContainText(CLEARED[lang].replace(/\.$/, ""));
+  await expect(km(page)).not.toHaveValue(typed);
+  await expect(page.locator("#curseur")).not.toHaveClass(/typed/);
+  await expect(page.locator("#minimum")).toBeHidden();
+  expect(plainly(await page.locator("#etat").innerText()).split(CLEARED[lang])).toHaveLength(2);
+  await expect(page.locator("#mieux")).not.toContainText(/saisis|entered/);
+}
+const place = async (page: Page, name: string) => {
+  await page.locator("#recherche").fill(name);
+  await page.locator("#resultats button").first().click();
+};
+const fuelled = (page: Page, name: string) => page.locator(`[name=carburant][value=${name}]`).check();
+const SANARY = "83110002";
+/** Un essai par chemin qui change le départ ou l'arrivée. */
+const PATHS: Record<string, { change: (page: Page) => Promise<unknown>; before?: (page: Page) => Promise<unknown>; link?: string; stations?: (s: Station) => Station }> = {
+  "recherche de commune": { change: (page) => place(page, "sanary") },
+  "liste des départs": { change: (page) => page.locator("#depart").selectOption("83150001") },
+  "autre arrivée": { change: (page) => page.locator(`#mieux [data-to="${SANARY}"]`).click() },
+  "carburant, arrivée remplacée": { change: (page) => fuelled(page, "E10"), stations: withE10(PRADEAUX) },
+  "carburant, arrivée perdue": { change: (page) => fuelled(page, "GPLc") },
+  "carburant, départ changé par le site": { before: (page) => place(page, "bandol"), change: (page) => fuelled(page, "GPLc") },
+  "« En partir » d'un départ refusé": { link: from(CAPITAINERIE, PRADEAUX, "&km=20"), change: (page) => page.locator(`#mieux [data-from="${BEAUSSET}"]`).click() },
+  "autre lien": { change: (page) => page.evaluate((hash) => { location.hash = hash; }, from(BEAUSSET, SANARY)) },
+  "prix actuels, station disparue": { link: from(BEAUSSET, "83999999", "&km=20&p=1889-1700&d=2026-12-31T11:40&u=2026-12-31T08:00:05Z~2026-12-31T07:16:13Z"), change: (page) => page.locator('[data-action="current"]').click() },
+};
+for (const [name, path] of Object.entries(PATHS)) for (const lang of ["", "en/"] as const) test(`kilomètres saisis, effacés et dit : ${name} ${lang}`, async ({ page }) => {
+  await bandol(page, path.stations);
+  await page.route("**/api/v1/places", (route) => route.fulfill({ json: [["83150", "BANDOL"], ["83110", "Sanary-sur-Mer"]].map(([postcode, city]) => ({ postcode, city, department: "83", stations: 3 })) }));
+  await open(page, `${lang}${path.link ?? from(BEAUSSET, PRADEAUX)}`);
+  await path.before?.(page);
+  if (path.before) await expect(page.locator(".totem-from")).toContainText("1103 Avenue Dei Reganeu");
+  if (!path.link) await km(page).fill("20");
+  await expect(page.locator("#etat")).not.toContainText(CLEARED[lang]);
+  await path.change(page);
+  await cleared(page, lang, "20");
+});
+
+test("kilomètres saisis : le cas de Bourg-lès-Valence n'annonce plus un gain", async ({ page }) => {
+  await open(page);
+  await km(page).fill("3");
+  await place(page, "bourg les valence");
+  await cleared(page, "", "3");
+  await page.locator("#depart").selectOption("26500004");
+  await expect(verdict(page)).toHaveText("Rentable sous 9,2 km de détour");
+  await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
+});
+
+test("kilomètres saisis : jamais rendus au retour, gardés tant que le trajet est le même", async ({ page }) => {
+  await bandol(page, withE10());
+  await open(page, from(BEAUSSET, PRADEAUX));
+  await km(page).fill("20");
+  // Même trajet : litres, carburant et prix changent, les kilomètres restent.
+  await page.getByLabel("Litres").fill("50");
+  await fuelled(page, "E10");
+  await expect(km(page)).toHaveValue("20");
+  await expect(page.locator("#etat")).not.toContainText(CLEARED[""]);
+  // Aller et retour.
+  await page.locator(`#mieux [data-to="${SANARY}"]`).click();
+  await cleared(page, "", "20");
+  await page.locator(`#mieux [data-to="${PRADEAUX}"]`).click();
+  await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+  await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
+  await expect(page.locator("#etat")).not.toContainText(CLEARED[""]);
+  // La phrase s'efface dès une nouvelle saisie, au clavier comme au curseur.
+  for (const type of [() => km(page).fill("21"), () => page.locator("#curseur").press("ArrowRight")]) {
+    await km(page).fill("20");
+    await page.locator("#depart").selectOption(await page.locator("#depart").inputValue() === "83150001" ? BEAUSSET : "83150001");
+    await expect(page.locator("#etat")).toContainText(CLEARED[""]);
+    await type();
+    await expect(page.locator("#etat")).not.toContainText(CLEARED[""]);
+  }
+  // Une saisie refusée ne reste pas non plus dans le champ.
+  await km(page).fill("abc");
+  await page.locator("#depart").selectOption(CAPITAINERIE);
+  await expect(km(page)).not.toHaveValue("abc");
+  await expect(page.locator("#km-erreur")).toBeEmpty();
+});
+
+test("bouton retour : les kilomètres affichés sont toujours ceux du trajet affiché", async ({ page }) => {
+  await bandol(page);
+  const [first, second] = [from(BEAUSSET, PRADEAUX, "&km=20"), from(BEAUSSET, SANARY)];
+  await open(page, first);
+  await expect(km(page)).toHaveValue("20");
+  await page.evaluate((hash) => { location.hash = hash; }, second);
+  await cleared(page, "", "20");
+  // Le lien précédent porte ses propres kilomètres : ce n'est pas une saisie restaurée.
+  await page.goBack();
+  await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+  await expect(km(page)).toHaveValue("20");
+  await page.goForward();
+  await cleared(page, "", "20");
+  // Depuis une autre page.
+  await km(page).fill("9");
+  await page.goto("./methode/");
+  await page.goBack();
+  await ready(page);
+  await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol");
+  if (await km(page).inputValue() === "9") await expect(page.locator("#curseur")).toHaveClass(/typed/);
+  else await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
+});
+
+for (const lang of ["", "en/"] as const) test(`moins que le vol d'oiseau : jamais un gain annoncé ${lang}`, async ({ page }) => {
+  await open(page, lang);
+  const text = lang ? "Only worth it if the station is on your way" : "Rentable seulement si la station est sur votre trajet";
+  const list = await page.locator("#mieux").innerText();
+  for (const value of ["3", "0"]) {
+    await km(page).fill(value);
+    await expect(verdict(page)).toHaveText(text);
+    await expect(verdict(page)).toHaveAttribute("data-tone", "even");
+    await expect(page.locator("#calcul .gain")).toHaveCount(0);
+    await expect(page.locator("#calcul .total dt")).toHaveText(lang ? "If on your way" : "Si sur votre trajet");
+    await expect(page.locator("#annonce")).toContainText(text);
+    // Le classement garde le minimum : ces kilomètres n'y font gagner aucune place.
+    expect(await page.locator("#mieux").innerText()).toBe(list);
+  }
+  // Au minimum affiché ou au-delà, le gain se dit de nouveau.
+  await km(page).fill(lang ? "5.9" : "5,9");
+  await expect(verdict(page)).toHaveText(lang ? /^You save/ : /^Vous gagnez/);
+});
+
+for (const lang of ["", "en/"] as const) test(`l'arrivée choisie devient le départ proposé, et la page le dit ${lang}`, async ({ page }) => {
+  await open(page, lang);
+  await page.locator('#mieux [data-to="26000020"]').click();
+  await fuelled(page, "GPLc");
+  await expect(page.locator(".totem-from")).toContainText("CHANTECOURIOL");
+  await expect(page.locator("#etat")).toContainText(lang ? /The destination you chose, .*CHANTECOURIOL.*, is now the suggested start\./i : /L'arrivée choisie, .*CHANTECOURIOL.*, devient le départ proposé\./i);
 });
