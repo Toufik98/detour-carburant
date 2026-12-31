@@ -40,9 +40,11 @@ a { color: inherit; text-underline-offset: .2em; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3rem; }
 .top h1, .home { font-size: clamp(.95rem, 4.5vw, 1.15rem); font-weight: 800; line-height: 1.15; padding-block: .3rem; letter-spacing: -.01em; }
 /* Places gardées pendant qu'un lien se charge, pour que sa réponse n'arrive pas en poussant la page. */
-[data-link] .totem { min-height: 16.3rem; }
+[data-link] .totem { min-height: 14.3rem; }
 [data-link] #calcul:empty { min-height: 4.1rem; }
-[data-link=seen] .status { min-height: 5.4rem; }
+[data-link=seen] .status { min-height: 4.9rem; }
+/* La liste arrive au-dessus de ce lien : il ne se montre qu'à sa place définitive. */
+[data-link] .export { visibility: hidden; }
 .home a, .lang { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .foot { margin-top: 3rem; padding-block: 1.5rem 2.5rem; border-top: 1px solid var(--line); color: var(--soft); display: grid; gap: .5rem; }
 .foot a { display: inline-block; padding-block: .4rem; }
@@ -89,6 +91,7 @@ a { color: inherit; text-underline-offset: .2em; }
 .total { text-align: right; margin-left: auto; }
 .total dt { font-weight: 700; color: inherit; }
 .total dd { font-size: 1.75rem; font-weight: 900; line-height: 1; letter-spacing: -.02em; white-space: nowrap; }
+.missing { margin-top: .5rem; font-weight: 700; }
 .caution, .toll { margin-top: .6rem; font-weight: 700; color: var(--yellow); }
 .aside:not(:empty) { margin-top: .9rem; padding: .7rem 0 .2rem; border-top: 2px solid var(--yellow); }
 
@@ -121,6 +124,9 @@ a { color: inherit; text-underline-offset: .2em; }
 #curseur::-moz-range-track { height: 48px; background: none; }
 #curseur::-moz-range-thumb { width: 44px; height: 48px; border: 0; border-radius: 0; background: url(curseur-minimum.svg) center / 44px 48px no-repeat; }
 #curseur.typed::-moz-range-thumb { background-image: url(curseur.svg); }
+/* Distance inconnue : aucune place à montrer sur la route. Le curseur reste utilisable. */
+#curseur.unsure::-webkit-slider-thumb { background-image: none; }
+#curseur.unsure::-moz-range-thumb { background-image: none; }
 #curseur:focus-visible { outline-offset: -3px; }
 #curseur:disabled { visibility: hidden; }
 
@@ -220,8 +226,10 @@ h3 { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
 @media (min-width: 40rem) {
   :root { --edge: 2rem; }
   .status { min-height: 1.2rem; }
-  [data-link=seen] .status { min-height: 2.6rem; }
+  [data-link=seen] .status { min-height: 3.15rem; }
   [data-link] .totem { min-height: 0; }
+  /* Sans prix dans le lien, un conseil peut s'ajouter sous le calcul : la moitié de sa place, pour bouger peu dans les deux cas. */
+  [data-link=current] #encart { min-height: 4rem; }
   .top { min-height: 4.5rem; }
   .top h1, .home { font-size: 1.6rem; }
   .totems { gap: 1.5rem; }
@@ -260,7 +268,7 @@ h3 { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
   .totem { margin-bottom: .6rem; }
   .totem::before, .totem::after { display: none; }
   .sign, .road, .strip { margin-inline: 0; }
-  .sign { clip-path: none; border: 3px solid #000; color: #000; }
+  .sign { clip-path: none; border: 3px solid #000; background: #fff; color: #000; }
   .sign p { padding-inline: .8rem; min-height: 0; }
   .road, .drawing::before { background: none; }
   .strip { width: 100%; }

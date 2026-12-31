@@ -159,6 +159,13 @@ export function verdict(m: Model): Verdict | null {
   return m.typed && !isZero(balance) ? { tone: "even", text: t.onlyOnTheWay } : { tone: "loss", text: t.impossible };
 }
 
+/** Vrai si seule la distance entre les stations manque pour conclure : aucun montant, aucune place sur la route, seulement le seuil.
+ * Une perte ou un trajet gratuit n'en dépendent pas. */
+export function unsettled(m: Model): boolean {
+  if (m.result?.threshold_case !== "km" || m.straight !== null || m.state.fixed?.by === "hand") return false;
+  return !m.typed || m.result.balance >= 0 || isZero(m.result.balance);
+}
+
 /** Étiquette européenne du carburant (norme EN 16942) : rond pour l'essence, carré pour le gazole, losange pour le gaz. */
 const LABEL: Record<Fuel, [string, string]> = {
   Gazole: ["square", "B7"], E10: ["round", "E10"], SP95: ["round", "E5"], SP98: ["round", "E5"], E85: ["round", "E85"], GPLc: ["diamond", "LPG"],
@@ -233,7 +240,8 @@ function totem(m: Model, side: Side): string {
   let place = "";
   if (station?.postcode) place = `<p class="address">${escape(station.address)}</p><p class="city">${escape(station.city)}</p>`;
   else if (fixed?.by === "hand") place = `<p class="address">${t.yourPrice}</p>`;
-  else if (id) place = `<p class="city">${t.station(escape(id))}</p>${live ? `<p class="address">${t.gone}</p>` : ""}`;
+  // Le temps du chargement, la place de l'adresse est tenue.
+  else if (id) place = `<p class="city">${t.station(escape(id))}</p>${live || m.state.checking ? `<p class="address">${live ? t.gone : t.addressComing}</p>` : ""}`;
   if (station) {
     const { updated_at } = station.fuels[fuel];
     place += (updated_at ? `<p class="when"><time datetime="${updated_at}">${capital(shortMoment(updated_at, lang, now))}</time></p>` : "")
@@ -263,16 +271,17 @@ export function sums(m: Model): string {
   const t = TEXT[lang];
   if (!m.result || m.priceFrom === null || m.priceTo === null) return "";
   const { gross_saving, trip_cost, balance } = m.result;
-  // Une perte ou un trajet gratuit ne dépendent pas de la distance.
-  const unsure = m.doubt && m.result.threshold_case === "km" && (balance >= 0 || isZero(balance)) ? m.doubt : null;
-  const total = unsure === "short" ? t.ifOnTheWay : unsure ? t.ifDetour(kilometres(m.km!, lang, true)) : m.typed ? t.balance : t.atBest;
+  const missing = unsettled(m);
+  const unsure = m.doubt === "short" && m.result.threshold_case === "km" && (balance >= 0 || isZero(balance));
   const tone = isZero(balance) || unsure ? "even" : balance > 0 ? "gain" : "loss";
   const part = (name: string, label: string, value: string, detail: string) =>
     `<div class="${name}"><dt>${label}</dt> <dd>${value}${detail && ` <small>${detail}</small>`}</dd></div>`;
   const known = m.km !== null;
-  return `<dl>${part("sum", t.saving, money(gross_saving, lang), `${plain(litres, lang)} L × ${price(m.priceFrom - m.priceTo, lang).replace("-", "−")}`)}`
+  return `<dl>${part("sum", t.saving, money(gross_saving, lang), `${plain(litres, lang)} L × ${price(m.priceFrom - m.priceTo, lang)}`)}`
     + part("sum minus", t.trip, known ? money(trip_cost, lang) : "–", known ? `${kilometres(m.km!, lang, m.typed)} × ${rate(perKm, lang)}` : t.tripUnknown)
-    + (known ? part(`sum total ${tone}`, total, money(balance, lang, m.typed), "") : "") + "</dl>"
+    + (missing ? part("sum total even", t.limit, kilometres(m.result.threshold_km! * 1000, lang), "")
+      : known ? part(`sum total ${tone}`, unsure ? t.ifOnTheWay : m.typed ? t.balance : t.atBest, money(balance, lang, m.typed), "") : "") + "</dl>"
+    + (missing ? `<p class="missing">${t.missingDistance}</p>` : "")
     + (m.from?.motorway || m.to?.motorway ? `<p class="toll">${t.motorway}</p>` : "");
 }
 const rate = (perKm: number, lang: Lang) => (lang === "fr" ? `${plain(perKm, lang, 2)}\u00a0€` : `€${plain(perKm, lang, 2)}`);
@@ -300,7 +309,7 @@ const button = (action: string, label: string) => `<button type="button" class="
 export function kmNote(m: Model): string {
   const t = TEXT[m.state.lang];
   if (!m.result) return "";
-  if (m.km === null) return t.typeKm;
+  if (m.km === null) return unsettled(m) ? t.typeLoss : t.typeKm;
   if (!m.typed) return t.minimum;
   return m.doubt === "short" ? t.onTheWay : m.doubt ? t.uncheckedKm : t.ownKm;
 }
@@ -387,12 +396,13 @@ export function table(m: Model): string {
   const t = TEXT[lang];
   if (!m.result || m.priceFrom === null || m.priceTo === null) return "";
   const lines = Array.from({ length: Math.round(m.scale / m.step) + 1 }, (_, i) => i * m.step * 1000);
-  if (m.km !== null && !lines.includes(m.km)) lines.push(m.km);
+  const here = unsettled(m) ? null : m.km;
+  if (here !== null && !lines.includes(here)) lines.push(here);
   return `<table><thead><tr><th scope="col">${t.tableKm}</th><th scope="col">${t.tableCost}</th><th scope="col">${t.tableBalance}</th></tr></thead><tbody>${
     lines.sort((a, b) => a - b).map((km) => {
       const { trip_cost, balance } = compute(litres, m.priceFrom!, m.priceTo!, km, perKm);
       const tone = isZero(balance) ? "even" : balance > 0 ? "gain" : "loss";
-      return `<tr${km === m.km ? ' class="here"' : ""}><th scope="row">${kilometres(km, lang)}</th><td>${money(trip_cost, lang)}</td><td class="${tone}">${money(balance, lang, true)}</td></tr>`;
+      return `<tr${km === here ? ' class="here"' : ""}><th scope="row">${kilometres(km, lang)}</th><td>${money(trip_cost, lang)}</td><td class="${tone}">${money(balance, lang, true)}</td></tr>`;
     }).join("")}</tbody></table>`;
 }
 

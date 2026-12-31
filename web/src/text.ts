@@ -23,8 +23,11 @@ export function money(micros: number, lang: Lang, signed = false): string {
 }
 export const isZero = (micros: number): boolean => Math.round(Math.abs(micros) / 10_000) === 0;
 
-export const price = (thousandth: number, lang: Lang): string =>
-  lang === "fr" ? `${number(thousandth / 1000, lang, 3)}${NBSP}€` : `€${number(thousandth / 1000, lang, 3)}`;
+/** Comme pour money, le signe moins vient avant le symbole de l'euro. */
+export function price(thousandth: number, lang: Lang): string {
+  const amount = number(Math.abs(thousandth) / 1000, lang, 3);
+  return (thousandth < 0 ? "−" : "") + (lang === "fr" ? `${amount}${NBSP}€` : `€${amount}`);
+}
 
 /** Un minimum ou un seuil a une décimale ; une saisie garde les siennes. */
 export const kilometres = (thousandth: number, lang: Lang, typed = false): string =>
@@ -99,10 +102,12 @@ const FR = {
   atBest: "Au mieux",
   balance: "Solde",
   ifOnTheWay: "Si sur votre trajet",
-  ifDetour: (x: string) => `Pour ${x}`,
+  limit: "Seuil",
+  missingDistance: "Pour conclure, il manque la distance.",
   tripUnknown: "à saisir",
   minimum: "Minimum : aller-retour à vol d'oiseau. La route est au moins aussi longue.",
   ownKm: "Vos kilomètres, pour cette station seulement.",
+  typeLoss: "Indiquez vos kilomètres : au-delà du seuil, la perte est sûre.",
   typeKm: "Indiquez vos kilomètres en plus pour voir le solde.",
   onTheWay: "Moins que le vol d'oiseau : possible si la station est sur votre trajet.",
   uncheckedKm: "Vol d'oiseau inconnu : ces kilomètres ne sont pas vérifiés.",
@@ -142,6 +147,7 @@ const FR = {
   noList: "Le classement a besoin des prix actuels.",
   currentPrices: "Classement aux prix actuels",
   gone: "absente du fichier actuel",
+  addressComing: "Adresse à venir…",
   missing: "station absente du fichier actuel",
   tooOld: "prix déclaré il y a plus de 30 jours",
   undated: "date du prix inconnue",
@@ -228,10 +234,12 @@ const EN: typeof FR = {
   atBest: "At best",
   balance: "Balance",
   ifOnTheWay: "If on your way",
-  ifDetour: (x) => `For ${x}`,
+  limit: "Break-even at",
+  missingDistance: "To conclude, the distance is missing.",
   tripUnknown: "to enter",
   minimum: "Minimum: straight-line round trip. The road is at least as long.",
   ownKm: "Your kilometres, for this station only.",
+  typeLoss: "Enter your kilometres: past the break-even point, you are sure to lose.",
   typeKm: "Enter your extra kilometres to see the balance.",
   onTheWay: "Less than the straight line: possible if the station is on your way.",
   uncheckedKm: "Straight line unknown: these kilometres are not checked.",
@@ -270,6 +278,7 @@ const EN: typeof FR = {
   noList: "The ranking needs current prices.",
   currentPrices: "Ranking at current prices",
   gone: "missing from the current file",
+  addressComing: "Address loading…",
   missing: "station missing from the current file",
   tooOld: "price reported more than 30 days ago",
   undated: "price date unknown",

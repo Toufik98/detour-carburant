@@ -100,7 +100,7 @@ ${field("cout", fr ? "Coût au kilomètre (hypothèse à ajuster)" : "Cost per k
 <h3 id="titre-liste">${t.ranking}</h3>
 <div id="liste"><div id="liste-avant"><p class="empty">${t.noList}</p></div><ol id="mieux" class="ways"></ol>
 <details id="suite" hidden><summary id="suite-titre"></summary><ol id="reste" class="ways" start="${view.LONG + 1}"></ol></details><div id="liste-suite"></div></div>
-<p><a id="csv" class="link" href="${BASE}api/v1/departments/26/stations.csv" download>${fr ? "Télécharger le CSV" : "Download CSV"}</a> <span class="hint">${fr ? "Tous les prix du département." : "Every price in the department."}</span></p>
+<p class="export"><a id="csv" class="link" href="${BASE}api/v1/departments/26/stations.csv" download>${fr ? "Télécharger le CSV" : "Download CSV"}</a> <span class="hint">${fr ? "Tous les prix du département." : "Every price in the department."}</span></p>
 </section>
 ${elsewhere(lang)}
 </div>
