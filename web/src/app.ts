@@ -1,6 +1,6 @@
-import { defaultOrigin, type Fuel, invalid, proposed, rank, type Station } from "./detour.ts";
+import { defaultOrigin, distanceKm, type Fuel, invalid, proposed, RADIUS_KM, rank, type Station, thousandths } from "./detour.ts";
 import { decode, encode, LIMITS, readNumber, type SeenPrice, type Shared } from "./link.ts";
-import { type Lang, plain, TEXT } from "./text.ts";
+import { kilometres, type Lang, plain, TEXT } from "./text.ts";
 import * as view from "./view.ts";
 
 interface Place { postcode: string; city: string; department: string; stations: number }
@@ -20,12 +20,14 @@ const state: view.State = {
   lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(example.now), live: false, stations: example.stations,
   from: example.stations[0]!.id, to: example.stations[1]!.id, typed: {}, fixed: null, scale: 0,
 };
-const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null };
+const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null, cleared: false };
 let department = "26";
 /** Commune affichée dans la liste des départs. */
 let town: { postcode: string; key: string } | null = null;
 /** Vrai si le visiteur ou son lien a choisi le départ : le site n'en change plus de lui-même. */
 let picked = false;
+/** Vrai si l'arrivée vient du visiteur ou de son lien, pas du classement. */
+let aimed = false;
 let places: Place[] | null = null;
 let shared: Shared | null = null;
 /** Prix du lien ouvert, repris si le visiteur efface ceux qu'il a saisis. */
@@ -91,6 +93,8 @@ function announce(text: string): void {
 
 const figures = document.querySelector<HTMLDetailsElement>(".figures")!;
 const more = $<HTMLDetailsElement>("suite");
+/** Trajet dont les kilomètres sont dans le champ. */
+let shownPair = "";
 /** Ce qui dépend des kilomètres. Un volet fermé attend d'être ouvert pour être écrit ; opening est celui qui va s'ouvrir. */
 function renderTrip(opening?: HTMLDetailsElement): view.Model {
   const open = (details: HTMLDetailsElement) => details.open || details === opening;
@@ -118,15 +122,32 @@ function renderTrip(opening?: HTMLDetailsElement): view.Model {
   cursor.disabled = inputs.km.disabled = !m.result;
   cursor.classList.toggle("typed", m.typed);
   cursor.setAttribute("aria-valuetext", view.spoken(m));
-  if (document.activeElement !== inputs.km && inputs.km.getAttribute("aria-invalid") !== "true") inputs.km.value = m.km === null ? "" : m.typed ? plain(m.km, lang) : plain(m.km, lang, 1, 1);
+  // Un autre trajet reprend le champ, même occupé ou mal rempli.
+  const changed = shownPair !== (shownPair = view.pairKey(state));
+  if (changed) complain(inputs.km, null);
+  if (changed || (document.activeElement !== inputs.km && inputs.km.getAttribute("aria-invalid") !== "true")) inputs.km.value = m.km === null ? "" : m.typed ? plain(m.km, lang) : plain(m.km, lang, 1, 1);
   $("minimum").hidden = !m.typed || m.straight === null;
   $("copier").hidden = m.priceFrom === null || m.priceTo === null || !shareable(m, true);
   $<HTMLAnchorElement>("langue").hash = shareable(m, state.fixed?.by === "link") ?? "";
   return m;
 }
 
+/** Vrai tant que l'effacement des kilomètres n'a pas été annoncé. */
+let unsaid = false;
+/** Une distance saisie appartient à un départ et à une arrivée : dès que l'un des deux change, par quelque chemin que ce soit, elle est effacée.
+ * Des prix saisis à la main cachent le trajet du lien sans le changer. */
+function forgetKm(): void {
+  const kept = [view.pairKey(state), view.pairKey({ ...state, fixed: null })];
+  for (const key of Object.keys(state.typed)) {
+    if (kept.includes(key)) continue;
+    delete state.typed[key];
+    source.cleared = unsaid = true;
+  }
+}
+
 /** Tout l'écran, après un changement de prix, de station ou de réglage. */
 function render(spoken = false): void {
+  forgetKm();
   const m = renderTrip();
   swap("etat", view.status(source, m));
   swap("totems", view.totems(m));
@@ -137,7 +158,10 @@ function render(spoken = false): void {
   if (source.phase !== "loading") delete document.documentElement.dataset.link;
   $("manuel").hidden = source.phase !== "error";
   $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
-  if (spoken) announce(view.announced(source, m));
+  if (spoken || (unsaid && source.phase !== "loading")) {
+    unsaid = false;
+    announce(view.announced(source, m));
+  }
 }
 for (const details of [figures, more]) {
   // Écrit dès le clic : « toggle » n'arrive qu'après l'ouverture, qui montrerait un volet vide. Il reste utile aux autres façons d'ouvrir.
@@ -153,8 +177,14 @@ const complain = (input: HTMLInputElement, message: string | null) => {
 // ------------------------------------------------------------------ données
 class Late extends Error {}
 class Unknown extends Error {}
-async function get<T>(path: string, cache: RequestCache = "default"): Promise<T> {
-  const response = await fetch(new URL(path, API), { cache, signal: AbortSignal.timeout(15_000) });
+/** Une requête coupée sans réponse, comme au passage du wifi à la 4G, est relancée une seule fois. Une erreur du serveur est une réponse. */
+async function get<T>(path: string, cache: RequestCache = "default", again = true): Promise<T> {
+  const response = await fetch(new URL(path, API), { cache, signal: AbortSignal.timeout(15_000) }).catch((error: unknown) => {
+    // TypeError : connexion coupée. Les 15 secondes écoulées donnent une autre erreur, et l'attente a déjà été longue.
+    if (!again || !(error instanceof TypeError)) throw error;
+    return new Promise<void>((done) => { setTimeout(done, 1000); });
+  });
+  if (!response) return get(path, cache, false);
   if (response.status === 404) throw new Unknown();
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.json() as T;
@@ -197,30 +227,58 @@ async function load(code: string, choose: () => void, place: string | null = nul
 let retry: () => Promise<boolean> = () => start();
 const retryButton = () => document.querySelector<HTMLElement>('[data-action="retry"]');
 
-const best = () => {
-  const from = state.stations.find((s) => s.id === state.from);
-  return from && !invalid(from, state.fuel, state.now) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, state.typed)[0]?.id ?? null : null;
-};
+const find = (id: string | null) => state.stations.find((s) => s.id === id);
+const valid = (station: Station | undefined): station is Station => station !== undefined && !invalid(station, state.fuel, state.now);
+/** Arrivée proposée par le site : la mieux classée, s'il y en a une. */
+function goToBest(): void {
+  const from = find(state.from);
+  aimed = false;
+  state.to = valid(from) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, view.rankKm(state))[0]?.id ?? null : null;
+}
 function setTown(station: Station | undefined): void {
   if (station) town = { postcode: station.postcode, key: fold(station.city) };
 }
+const chosen = () => (aimed ? find(state.to) : undefined);
+/** Arrivée à garder si le départ change : celle choisie alors que le départ n'avait pas de prix valable. */
+const waiting = () => (valid(find(state.from)) ? undefined : chosen());
+const named = (s: Station) => `${view.escape(s.address)}, <span class="town">${view.escape(s.city)}</span>`;
+const say = (sentence: string) => { source.notice = source.notice ? `${source.notice} ${sentence}` : sentence; };
+/** Garde l'arrivée choisie si son prix est valable et, quand le départ a changé, si elle est dans les 10 km du classement.
+ * Sinon la mieux classée la remplace, et la page le dit. */
+function goTo(kept: Station | undefined, before: string | null): void {
+  goToBest();
+  if (!kept || kept.id === state.from) return;
+  const [from, to] = [find(state.from), find(kept.id)];
+  const moved = state.from !== before;
+  const far = moved && !(from && to && (distanceKm(from, to) ?? Infinity) <= RADIUS_KM);
+  if (valid(to) && !far) {
+    aimed = true;
+    state.to = to.id;
+    return;
+  }
+  say(t.lost(named(kept), to && !valid(to) ? t.noValidPrice : t.tooFar, state.to !== null));
+}
 /** Départ choisi par le visiteur. */
 function chooseOrigin(id: string): void {
+  const [kept, before] = [waiting(), state.from];
   picked = true;
   state.from = id;
-  state.to = best();
+  goTo(kept, before);
   if (!here().some((s) => s.id === id)) setTown(state.stations.find((s) => s.id === id));
 }
 /** Départ choisi par le site dans la commune affichée, ou au plus près : la page dit alors pourquoi. */
-function propose(): void {
+function propose(kept?: Station, before = state.from): void {
   picked = false;
   const inside = here();
   const found = proposed(state.stations, inside, state.fuel, state.now, state.from);
   state.from = found?.id ?? null;
-  state.to = best();
-  if (!inside[0] || (found && inside.includes(found))) return;
-  const name = (s: Station) => `${view.escape(s.postcode)} <span class="town">${view.escape(s.city)}</span>`;
-  source.notice ??= found ? t.elsewhere(name(inside[0]), name(found)) : t.nowhere(name(inside[0]));
+  if (inside[0] && !(found && inside.includes(found))) {
+    const name = (s: Station) => `${view.escape(s.postcode)} <span class="town">${view.escape(s.city)}</span>`;
+    const km = found && Math.min(...inside.map((s) => distanceKm(s, found) ?? Infinity));
+    source.notice ??= found ? t.elsewhere(name(inside[0]), name(found), t.crow(kilometres(thousandths(km!), lang))) : t.nowhere(name(inside[0]));
+  }
+  if (kept && found?.id === kept.id && before !== kept.id) say(t.nowStart(named(kept)));
+  goTo(kept, before);
 }
 
 function clearHand(): void {
@@ -236,6 +294,7 @@ function leaveLink(): void {
   state.fixed = state.stations.length ? null : { from: null, to: null, by: "hand" };
   clearHand();
   source.notice = null;
+  source.cleared = false;
   if (!state.live) state.now = Date.parse(example.now);
   if (location.hash.includes("f=")) history.replaceState(null, "", location.pathname);
 }
@@ -250,14 +309,19 @@ async function start(): Promise<boolean> {
   const read = decode(location.hash);
   shared = read === "broken" ? null : read;
   source.notice = read === "broken" ? t.broken : null;
+  source.cleared = false;
+  const left = Object.keys(state.typed);
   state.fixed = linked = null;
-  state.typed = {};
   state.scale = 0;
   if (!state.live) state.now = Date.parse(example.now);
   if (!shared) return load("26", useDefault);
   const link = shared;
   Object.assign(state, { fuel: link.fuel, litres: link.litres, perKm: link.perKm, from: link.from, to: link.to });
-  if (link.km !== null) state.typed[link.to] = link.km;
+  aimed = true;
+  // Le lien dit tout de son trajet : ses kilomètres, ou aucun.
+  const key = view.pairKey(state);
+  state.typed = link.km === null ? {} : { [key]: link.km };
+  if (left.some((old) => old !== key)) source.cleared = unsaid = true;
   if (link.seen) {
     state.fixed = linked = { ...link.seen, by: "link" };
     // L'âge des prix du lien se compte d'aujourd'hui, même sans l'API ; seul l'exemple se lit à sa date.
@@ -273,7 +337,7 @@ async function start(): Promise<boolean> {
     if (from && to) return;
     source.notice = link.seen ? t.seenGone : t.replaced;
     if (link.seen) return;
-    if (from) state.to = best();
+    if (from) goToBest();
     else useDefault();
   });
 }
@@ -285,13 +349,19 @@ function writeSettings(): void {
 }
 
 // ------------------------------------------------------------------ réglages
+function typeKm(value: number): void {
+  state.typed[view.pairKey(state)] = value;
+  if (!source.cleared) return;
+  source.cleared = false;
+  swap("etat", view.status(source, view.model(state)));
+}
 cursor.addEventListener("input", () => {
-  state.typed[view.typedKey(state)] = Math.round(Number(cursor.value) * 1000);
+  typeKm(Math.round(Number(cursor.value) * 1000));
   complain(inputs.km, null);
   announce(view.spoken(renderTrip()));
 });
 function resetKm(): void {
-  delete state.typed[view.typedKey(state)];
+  delete state.typed[view.pairKey(state)];
   state.scale = 0;
   complain(inputs.km, null);
 }
@@ -301,7 +371,7 @@ inputs.km.addEventListener("input", () => {
   else {
     complain(inputs.km, value === null ? t.badKm : null);
     if (value === null) return;
-    state.typed[view.typedKey(state)] = value;
+    typeKm(value);
     state.scale = 0;
   }
   render(true);
@@ -355,7 +425,7 @@ document.addEventListener("click", (event) => {
     const { from, to } = state;
     leaveLink();
     if (!state.stations.some((s) => s.id === from)) useDefault();
-    else if (!state.stations.some((s) => s.id === to)) state.to = best();
+    else if (!state.stations.some((s) => s.id === to)) goToBest();
     state.scale = 0;
     render(true);
     $("verdict").focus();
@@ -363,7 +433,10 @@ document.addEventListener("click", (event) => {
   if (button.dataset.from || button.dataset.to) {
     leaveLink();
     if (button.dataset.from) chooseOrigin(button.dataset.from);
-    else state.to = button.dataset.to!;
+    else {
+      state.to = button.dataset.to!;
+      aimed = true;
+    }
     state.scale = 0;
     render(true);
     // En deux colonnes, ne bouger que si le bouton a disparu.
@@ -373,9 +446,10 @@ document.addEventListener("click", (event) => {
 
 $("carburants").addEventListener("change", (event) => {
   leaveLink();
+  const kept = chosen();
   state.fuel = (event.target as HTMLInputElement).value as Fuel;
-  if (picked || !state.live) state.to = best();
-  else propose();
+  if (picked || !state.live) goTo(kept, state.from);
+  else propose(kept);
   state.scale = 0;
   render(true);
   $("carburants").querySelector<HTMLInputElement>(":checked")?.focus();
@@ -426,10 +500,11 @@ function choosePlace(place: Place): void {
   $("resultats").innerHTML = "";
   $("recherche-etat").textContent = "";
   leaveLink();
+  const [kept, before] = [waiting(), state.from];
   const choose = () => {
     town = { postcode: place.postcode, key: fold(place.city) };
     state.from = null;
-    propose();
+    propose(kept, before);
   };
   void load(place.department, choose, name).then((done) => {
     if (!done) retryButton()?.focus();
@@ -468,7 +543,7 @@ function shareable(m: view.Model, prices: boolean): string | null {
   const at = state.fixed?.at ?? source.fileTime?.slice(0, 16);
   const from = state.stations.find((s) => s.id === state.from);
   return encode({ from: state.from, to: state.to, fuel: state.fuel, litres: state.litres, perKm: state.perKm,
-    km: state.typed[state.to] ?? null, department: from?.postcode.slice(0, 2) ?? shared?.department,
+    km: state.typed[view.pairKey(state)] ?? null, department: from?.postcode.slice(0, 2) ?? shared?.department,
     seen: prices && at && m.priceFrom !== null && m.priceTo !== null ? { from: seen(m.from!, m.priceFrom), to: seen(m.to!, m.priceTo), at } : null });
 }
 $("copier").addEventListener("click", async () => {

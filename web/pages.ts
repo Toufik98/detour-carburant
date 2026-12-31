@@ -60,7 +60,7 @@ export function home(lang: Lang, stations: Station[], now: string): string {
   const t = TEXT[lang];
   const state: view.State = { lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(now), live: false, stations, from: stations[0]!.id, to: stations[1]!.id, typed: {}, fixed: null, scale: 0 };
   const m = view.model(state);
-  const source: view.Source = { phase: "example", fileTime: now, stale: false, sample: false, place: null, notice: null };
+  const source: view.Source = { phase: "example", fileTime: now, stale: false, sample: false, place: null, notice: null, cleared: false };
   const km = (m.km! / 1000).toFixed(1);
   const body = `<noscript><p class="noscript">${fr
     ? "Sans JavaScript, cette page montre un exemple daté. Le calcul : litres × écart de prix, moins kilomètres × coût au kilomètre."

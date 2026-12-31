@@ -17,7 +17,7 @@ export interface State {
   stations: Station[];
   from: string | null;
   to: string | null;
-  /** Kilomètres saisis, par station. */
+  /** Kilomètres saisis, sous la clé du trajet pour lequel ils valent : voir pairKey. */
   typed: Record<string, number>;
   /** Prix du lien ouvert, ou saisis à la main quand l'API ne répond pas. */
   fixed: (Seen & { by: "link" }) | { from: number | null; to: number | null; by: "hand" } | null;
@@ -55,8 +55,20 @@ export interface Model {
 export const escape = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** Clé des kilomètres saisis : la destination, ou les prix saisis à la main. */
-export const typedKey = (state: State): string => (state.fixed?.by === "hand" ? "" : state.to ?? "");
+/** Trajet affiché : son départ et son arrivée, ou rien pour des prix saisis à la main. Une distance saisie ne vaut que pour lui. */
+export const pairKey = ({ fixed, from, to }: Pick<State, "fixed" | "from" | "to">): string => (fixed?.by === "hand" ? "" : `${from}>${to}`);
+
+/** Plus court que le vol d'oiseau, à l'arrondi affiché près : possible seulement si la station est déjà sur le trajet. */
+const tooShort = (km: number, straight: number | null): boolean => straight !== null && km < Math.min(straight, Math.round(straight / 100) * 100);
+
+/** Kilomètres saisis qui comptent dans le classement : ceux du trajet affiché, sauf s'ils sont plus courts que le vol d'oiseau. */
+export function rankKm(state: State): Record<string, number> {
+  const km = state.typed[`${state.from}>${state.to}`];
+  const [from, to] = [state.from, state.to].map((id) => state.stations.find((s) => s.id === id));
+  if (km === undefined || !from || !to) return {};
+  const distance = distanceKm(from, to);
+  return tooShort(km, distance === null ? null : thousandths(2 * distance)) ? {} : { [to.id]: km };
+}
 
 const livePrice = (station: Station | null, fuel: Fuel): number | null =>
   station?.fuels[fuel].status === "priced" ? thousandths(station.fuels[fuel].price!) : null;
@@ -79,12 +91,14 @@ function findObstacle(shown: Model["current"], current: Model["current"], { fuel
   for (const side of ["from", "to"] as const) {
     const station = current[side] ?? shown[side];
     const why = station && invalid(station, fuel, now);
-    if (why === "too_old") return { side, text: station!.fuels[fuel].updated_at ? t.tooOld : t.undated };
-    if (why) return { side, text: lower(reason(why, station!, fuel, lang)) };
+    // Tant que le prix actuel est inconnu, un prix de lien trop ancien met en cause le lien, pas la station : voir plus bas.
+    const unsure = why === "too_old" && fixed?.by === "link" && !current[side];
+    if (why === "too_old" && !unsure) return { side, text: station!.fuels[fuel].updated_at ? t.tooOld : t.undated };
+    if (why && !unsure) return { side, text: lower(reason(why, station!, fuel, lang)) };
     // Un lien garde ses prix, mais une station sortie du fichier peut être fermée.
     if (live && fixed?.by === "link" && !current[side]) return { side, text: t.missing };
   }
-  // Les deux stations ont un prix actuel valable : seuls ceux du lien ont vieilli.
+  // Aucune station n'est en cause : seuls les prix du lien ont vieilli.
   const old = [shown.from, shown.to].filter((station) => station && invalid(station, fuel, now));
   if (old.length) return { side: "link", text: old.some((station) => station!.fuels[fuel].updated_at) ? t.oldLink : t.undatedLink };
   return null;
@@ -101,11 +115,11 @@ export function model(state: State): Model {
   const priceTo = fixed?.by === "hand" ? fixed.to : livePrice(to, fuel);
   const distance = from && to ? distanceKm(from, to) : null;
   const straight = distance === null ? null : thousandths(2 * distance);
-  const own = state.typed[typedKey(state)];
+  const own = state.typed[pairKey(state)];
   const km = own ?? straight;
   const result = priceFrom === null || priceTo === null || obstacle ? null : compute(litres, priceFrom, priceTo, km ?? 0, perKm);
   const refused = current.from !== null && invalid(current.from, fuel, now) !== null;
-  const rows = current.from && !refused ? rank(state.stations, current.from, fuel, litres, perKm, now, state.typed) : [];
+  const rows = current.from && !refused ? rank(state.stations, current.from, fuel, litres, perKm, now, rankKm(state)) : [];
   const near = refused ? around(state.stations, current.from!, fuel, now) : null;
 
   const reach = Math.max(result?.threshold_km ?? 0, (straight ?? 0) / 1000) * 1.35 || 10;
@@ -127,6 +141,7 @@ export function verdict(m: Model): Verdict | null {
   if (threshold_case === "no_threshold") return { tone: "gain", text: t.noThreshold };
   if (m.typed) {
     if (isZero(balance)) return { tone: "even", text: t.even };
+    if (balance > 0 && tooShort(m.km!, m.straight)) return { tone: "even", text: t.onlyOnTheWay };
     const amount = money(Math.abs(balance), m.state.lang);
     return balance > 0 ? { tone: "gain", text: t.gain(amount) } : { tone: "loss", text: t.loss(amount) };
   }
@@ -218,7 +233,7 @@ function totem(m: Model, side: Side): string {
       + notes(m, side, station).map((note) => `<p class="note">${note}</p>`).join("");
   }
   return `<div class="totem totem-${side}"><p class="role">${role(m, side)}</p>`
-    + `<p class="price">${value === null ? `<span class="visually-hidden">${t.unavailable}</span><span aria-hidden="true">-,--<sup>-</sup></span>` : digits(value, lang)}</p>`
+    + `<p class="price">${value === null ? `<span class="visually-hidden">${side === "to" && !id && !fixed ? t.noStation : t.unavailable}</span><span aria-hidden="true">-,--<sup>-</sup></span>` : digits(value, lang)}</p>`
     + `<p class="fuel">${fuelLabel(fuel)} ${fuel}</p>${place}</div>`;
 }
 export const totems = (m: Model): string => totem(m, "from") + totem(m, "to");
@@ -241,13 +256,14 @@ export function sums(m: Model): string {
   const t = TEXT[lang];
   if (!m.result || m.priceFrom === null || m.priceTo === null) return "";
   const { gross_saving, trip_cost, balance } = m.result;
-  const tone = isZero(balance) ? "even" : balance > 0 ? "gain" : "loss";
+  const unsure = verdict(m)?.text === t.onlyOnTheWay;
+  const tone = isZero(balance) || unsure ? "even" : balance > 0 ? "gain" : "loss";
   const part = (name: string, label: string, value: string, detail: string) =>
     `<div class="${name}"><dt>${label}</dt> <dd>${value}${detail && ` <small>${detail}</small>`}</dd></div>`;
   const known = m.km !== null;
   return `<dl>${part("sum", t.saving, money(gross_saving, lang), `${plain(litres, lang)} L × ${price(m.priceFrom - m.priceTo, lang).replace("-", "−")}`)}`
     + part("sum minus", t.trip, known ? money(trip_cost, lang) : "–", known ? `${kilometres(m.km!, lang, m.typed)} × ${rate(perKm, lang)}` : t.tripUnknown)
-    + (known ? part(`sum total ${tone}`, m.typed ? t.balance : t.atBest, money(balance, lang, m.typed), "") : "") + "</dl>"
+    + (known ? part(`sum total ${tone}`, unsure ? t.ifOnTheWay : m.typed ? t.balance : t.atBest, money(balance, lang, m.typed), "") : "") + "</dl>"
     + (m.from?.motorway || m.to?.motorway ? `<p class="toll">${t.motorway}</p>` : "");
 }
 const rate = (perKm: number, lang: Lang) => (lang === "fr" ? `${plain(perKm, lang, 2)}\u00a0€` : `€${plain(perKm, lang, 2)}`);
@@ -258,10 +274,15 @@ function caution(source: Source, m: Model): string {
   if (source.phase !== "error" || m.state.fixed?.by !== "link") return "";
   return t.noCurrent + (m.result ? ` ${t.fromLink}` : "");
 }
+/** Arrivée choisie sans départ valable : elle sera gardée quand le départ changera. */
+function heading({ state, obstacle, current }: Model): string {
+  if (obstacle?.side !== "from" || !current.to || invalid(current.to, state.fuel, state.now)) return "";
+  return TEXT[state.lang].heading(`${current.to.address}, ${current.to.city}`);
+}
 export function cautionNote(source: Source, m: Model): string {
-  const { lang } = m.state;
-  if (m.obstacle?.side === "link") return `<p class="caution">${button("current", TEXT[lang].useCurrent)}</p>`;
-  const text = caution(source, m);
+  const { lang, live } = m.state;
+  if (m.obstacle?.side === "link" && live) return `<p class="caution">${button("current", TEXT[lang].useCurrent)}</p>`;
+  const text = [escape(heading(m)), caution(source, m)].filter(Boolean).join(" ");
   return text && `<p class="caution">${text}</p>`;
 }
 const button = (action: string, label: string) => `<button type="button" class="link" data-action="${action}">${label}</button>`;
@@ -272,7 +293,7 @@ export function kmNote(m: Model): string {
   if (!m.result) return "";
   if (m.km === null) return t.typeKm;
   if (!m.typed) return t.minimum;
-  return m.straight !== null && m.km < m.straight ? t.onTheWay : t.ownKm;
+  return tooShort(m.km, m.straight) ? t.onTheWay : t.ownKm;
 }
 
 /** La moins chère quand elle n'est pas la mieux classée, ou la mieux classée quand on regarde une autre station. */
@@ -339,7 +360,7 @@ export function spoken(m: Model): string {
 /** Annonce après une saisie ou un choix : la phrase, puis l'âge de chaque prix et ce qui le rend douteux. */
 export function announced(source: Source, m: Model): string {
   const { lang, fuel, now } = m.state;
-  const warning = [caution(source, m)].filter(Boolean);
+  const warning = [source.cleared ? TEXT[lang].cleared : "", heading(m), caution(source, m)].filter(Boolean);
   if (m.obstacle) return sentences(sign(m), ...warning);
   const ages = (["from", "to"] as const).flatMap((side) => {
     const station = m[side];
@@ -430,6 +451,7 @@ export function listHead(m: Model): string {
   if (!stations.length) return empty(t.noList);
   if (m.current.from?.lat === null) return empty(t.noOriginPosition);
   if (m.near) return empty(m.near.length ? t.aroundWhy : t.noAround);
+  if (!m.state.from) return empty(t.noneAround);
   if (livePrice(m.current.from, fuel) === null) return empty(t.noOrigin);
   return (fixed ? `<p class="count">${t.currentPrices}</p>` : "") + (m.rows.length ? m.best ? "" : empty(t.noneWorth) : empty(t.noNeighbour));
 }
@@ -466,6 +488,8 @@ export interface Source {
   place: string | null;
   /** Ce que le site a changé ou n'a pas pu faire, en HTML. */
   notice: string | null;
+  /** Des kilomètres saisis pour un autre trajet viennent d'être effacés. */
+  cleared: boolean;
 }
 
 export function status(source: Source, m: Model): string {
@@ -487,5 +511,6 @@ export function status(source: Source, m: Model): string {
     if (m.obstacle?.side !== "link") text += ` ${button("current", t.useCurrent)}`;
   }
   if (source.phase === "error") text = `<strong>${fixed?.by === "link" ? "" : `${t.error(source.place && escape(source.place))} `}${t.byHand}</strong> ${button("retry", t.retry)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
-  return text + (source.notice ? ` <span class="notice">${source.notice}</span>` : "");
+  const notice = [source.notice, source.cleared && t.cleared].filter(Boolean).join(" ");
+  return text + (notice ? ` <span class="notice">${notice}</span>` : "");
 }
