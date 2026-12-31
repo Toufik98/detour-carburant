@@ -51,6 +51,12 @@ def test_contract_example(station):
                      "lat": 44.912, "lon": 4.914, "motorway": False, "closure": None}
 
 
+def test_prices_carry_the_time_of_their_file(client):
+    """L'heure voyage avec les prix : un département en cache ne peut pas recevoir l'heure d'un autre fichier."""
+    time = client.get(f"{API}/meta").json()["file_time"]
+    assert time and client.get(f"{API}/departments/26/stations").json()["file_time"] == time
+
+
 def test_lost_zero(client):
     """« 1430003 » a perdu son zéro : le département vient du code postal."""
     assert [s["id"] for s in client.get(f"{API}/departments/01/stations").json()["stations"]] == ["1430003"]

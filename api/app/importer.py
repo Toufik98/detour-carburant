@@ -335,7 +335,7 @@ def write(folder: Path, previous: Path, now: datetime) -> dict:
     for name, raw in archives.items():
         (folder / "sources" / f"{name}.zip").write_bytes(raw)
     for code, group in by_department(stations).items():
-        dump(f"departments/{code}.json", {"department": code, "stations": group})
+        dump(f"departments/{code}.json", {"department": code, "file_time": meta["file_time"], "stations": group})
         (folder / "departments" / f"{code}.csv").write_text(table(group), encoding="utf-8-sig", newline="")
     dump("places.json", places(stations))
     dump("meta.json", meta)

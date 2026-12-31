@@ -54,6 +54,7 @@ class Station(Model):
 class Department(Model):
     """Stations du département, plus celles à 10 km ou moins de l'une d'elles."""
     department: str
+    file_time: Annotated[datetime | None, Field(description="Heure du fichier d'où viennent ces prix, même servis par un cache")]
     stations: list[Station]
 
 
