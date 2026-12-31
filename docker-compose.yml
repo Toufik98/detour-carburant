@@ -1,0 +1,17 @@
+# Poste de travail : mêmes services qu'en production, construits ici. L'API répond sans le préfixe public.
+name: detour-carburant
+services:
+  detour-carburant-api:
+    extends: {file: docker-compose.prod.yml, service: detour-carburant-api}
+    build: ./api
+    restart: 'no'
+    ports: ['127.0.0.1:${PORT:-18500}:8000']
+
+  detour-carburant-job-import:
+    extends: {file: docker-compose.prod.yml, service: detour-carburant-job-import}
+
+networks:
+  edge:
+
+volumes:
+  data:

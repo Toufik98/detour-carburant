@@ -1,0 +1,72 @@
+# Le détour vaut-il le plein ?
+
+[English](README.en.md)
+
+Cette station est moins chère : jusqu'à combien de kilomètres de détour y gagnez-vous vraiment ?
+Ce dépôt contient l'import des prix officiels, le calcul et l'API. L'interface reste à écrire.
+
+## Démarrer
+
+Prérequis : Docker avec Compose.
+
+```sh
+cp .env.example .env
+docker compose up -d --build --wait
+docker compose run --rm detour-carburant-job-import
+```
+
+L'API répond sur http://localhost:18500/api/v1/meta. Arrêter : `docker compose --profile jobs down`, avec `--volumes` pour effacer aussi les données.
+
+## Tester
+
+`./test.sh` construit l'image, lance ses tests, puis essaie deux imports et un retour en arrière sur l'extrait de référence, sans contacter le producteur.
+`./scan.sh` cherche ensuite des secrets et des failles connues.
+
+## Fonctionnement
+
+```mermaid
+flowchart LR
+  S[Producteur : deux archives XML] -->|chaque heure| J[detour-carburant-job-import]
+  J -->|nouvel instantané| D[(data)]
+  D -->|lecture seule| A[detour-carburant-api : FastAPI] --> P[Caddy partagé]
+```
+
+- **Import** (`api/app/importer.py`) : téléchargement conditionnel, contrôles, fichiers par département, puis bascule du lien `current`. Une erreur laisse l'instantané précédent en service. Les deux derniers sont gardés, avec les archives reçues.
+- **Calcul** (`api/app/detour.py`) : entiers en millièmes, aucun arrondi avant l'affichage. `api/tests/detour_cases.json` fixe les résultats attendus de toute autre version de la formule.
+- **API** (`api/app/features.py`) : schéma sous `/api/openapi.json`, points d'entrée sous `/api/v1/`.
+
+| Accès | Contenu | Cache |
+| --- | --- | --- |
+| `/health` | état, version, instantané, retard | aucun en-tête |
+| `/api/v1/meta` | heure du fichier, dernière vérification, retard, médianes, constats datés | `no-cache` |
+| `/api/v1/places` | communes et codes postaux | 5 min, puis ETag |
+| `/api/v1/departments/{dd}/stations` | stations du département et voisines à 10 km | 5 min, puis ETag |
+| `/api/v1/departments/{dd}/stations.csv` | les mêmes, une ligne par carburant | 5 min, puis ETag |
+| `/api/v1/detour` | calcul de référence, sans lieu | 1 jour |
+
+## Données
+
+[Prix des carburants en France](https://www.prix-carburants.gouv.fr/rubrique/opendata/), DGCCRF, [Licence Ouverte v2.0](https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf). Sources, mesures et biais : [docs/donnees.md](docs/donnees.md).
+
+- Les prix et ruptures viennent du flux instantané, les fermetures du flux quotidien. Les heures sans fuseau de la source sont lues comme des heures de Paris.
+- Prix de plus d'un tiers sous la médiane nationale, ou de plus de moitié au-dessus : signalé, non classé, non corrigé. Prix de plus de 30 jours : non classé.
+- Fermeture : active si elle a commencé et si sa fin est postérieure à l'import. La source ne dit pas si une fin à 00:00 inclut ce jour.
+- Rupture : en cours si elle date de 30 jours au plus. « Définitive » signifie carburant non vendu.
+- Le département est formé des deux premiers chiffres du code postal, donc `20` pour la Corse.
+- Distances à vol d'oiseau : la route est au moins aussi longue.
+
+## Restaurer
+
+Les données se reconstruisent : le plus simple est de relancer l'import. Pour revenir à l'instantané précédent :
+
+```sh
+curl -s http://localhost:18500/health      # noter data.snapshot
+docker compose run --rm detour-carburant-job-import python -m app.importer --restore
+curl -s http://localhost:18500/health      # data.snapshot a changé
+```
+
+La commande vérifie d'abord l'empreinte des archives gardées. L'import suivant publie de nouveau les données du producteur.
+
+## Diagnostiquer
+
+`docker compose ps`, puis `docker compose logs`. `stale` passe à vrai deux heures après la dernière vérification réussie. L'import affiche une ligne de bilan, ou l'erreur qui l'a arrêté.

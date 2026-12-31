@@ -1,0 +1,88 @@
+<?xml version='1.0' encoding='utf-8'?>
+<pdv_liste><pdv id="11100017" latitude="4319600" longitude="301200" cp="11100" pop="R">
+    <adresse>82 AVENUE CARNOT</adresse>
+    <ville>Narbonne</ville>
+    <rupture id="3" nom="E85" debut="2024-07-18T08:47:10" fin="" type="definitive" />
+    <rupture id="6" nom="SP98" debut="2024-07-18T08:47:10" fin="" type="definitive" />
+    <rupture id="4" nom="GPLc" debut="2024-07-18T08:47:10" fin="" type="definitive" />
+    <rupture id="5" nom="E10" debut="2024-07-18T08:47:10" fin="" type="definitive" />
+    <fermeture type="T" debut="2026-12-19T00:00:00" fin="2027-01-01T00:00:00" />
+  </pdv>
+  <pdv id="18350003" latitude="4689600" longitude="272900" cp="18350" pop="R">
+    <adresse>21 RTE DE BOURGES</adresse>
+    <ville>BLET</ville>
+    <rupture id="4" nom="GPLc" debut="2022-03-19T07:50:52" fin="" type="definitive" />
+    <rupture id="6" nom="SP98" debut="2022-03-19T07:50:52" fin="" type="definitive" />
+    <rupture id="3" nom="E85" debut="2022-03-19T07:50:52" fin="" type="definitive" />
+    <rupture id="5" nom="E10" debut="2022-10-31T10:47:02" fin="" type="definitive" />
+    <rupture id="2" nom="SP95" debut="2026-09-03T16:18:08" fin="" type="temporaire" />
+    <fermeture type="T" debut="2026-12-20T00:00:00" fin="2027-01-04T00:00:00" />
+  </pdv>
+  <pdv id="31230004" latitude="4338600" longitude="83500" cp="31230" pop="R">
+    <adresse>57 route de toulouse</adresse>
+    <ville>L'Isle-en-Dodon</ville>
+    <prix nom="Gazole" id="1" maj="2026-12-29T07:06:43" valeur="1.93" />
+    <prix nom="E10" id="5" maj="2026-12-30T06:57:23" valeur="1.921" />
+    <prix nom="SP98" id="6" maj="2026-12-17T07:20:37" valeur="1.99" />
+    <rupture id="3" nom="E85" debut="1970-01-01T00:59:59" fin="" />
+    <rupture id="4" nom="GPLc" debut="1970-01-01T00:59:59" fin="" />
+    <rupture id="2" nom="SP95" debut="2012-11-27T14:14:00" fin="" />
+  </pdv>
+  <pdv id="33240014" latitude="4496875.5777045" longitude="-37666.953771582" cp="33240" pop="R">
+    <adresse>38 AV DU FRONSADAIS</adresse>
+    <ville>CADILLAC-EN-FRONSADAIS</ville>
+    <rupture id="4" nom="GPLc" debut="2026-05-13T08:00:38" fin="" type="definitive" />
+    <rupture id="3" nom="E85" debut="2026-05-13T08:00:38" fin="" type="definitive" />
+    <rupture id="5" nom="E10" debut="2026-05-13T08:00:38" fin="" type="definitive" />
+    <rupture id="6" nom="SP98" debut="2026-05-13T08:00:38" fin="" type="definitive" />
+    <rupture id="1" nom="Gazole" debut="2026-10-29T08:14:45" fin="" type="temporaire" />
+    <rupture id="2" nom="SP95" debut="2026-10-29T10:43:52" fin="" type="temporaire" />
+    <fermeture type="T" debut="2026-11-02T00:00:00" fin="2027-01-16T00:00:00" />
+  </pdv>
+  <pdv id="37250005" latitude="4730900" longitude="71400" cp="37250" pop="R">
+    <adresse>RD 910 Les Gués de Veigné sens Montbazon &gt; Tours</adresse>
+    <ville>VEIGNE</ville>
+    <prix nom="Gazole" id="1" maj="2026-12-23T09:49:13" valeur="1.969" />
+    <prix nom="E10" id="5" maj="2026-12-23T09:49:13" valeur="1.919" />
+    <prix nom="SP98" id="6" maj="2026-12-23T09:49:13" valeur="2.079" />
+  </pdv>
+  <pdv id="65110003" latitude="4290766" longitude="-10291" cp="65110" pop="R">
+    <adresse>route pierrefitte</adresse>
+    <ville>Cauterets</ville>
+    <prix nom="Gazole" id="1" maj="2026-12-18T06:25:13" valeur="2.249" />
+    <prix nom="SP95" id="2" maj="2026-12-18T06:25:13" valeur="2.149" />
+    <prix nom="E85" id="3" maj="2026-07-22T10:29:39" valeur="2.249" />
+    <prix nom="E10" id="5" maj="2026-11-15T15:20:54" valeur="1.949" />
+    <rupture id="6" nom="SP98" debut="2026-10-15T14:03:48" fin="" type="temporaire" />
+  </pdv>
+  <pdv id="69380009" latitude="4589500" longitude="473200" cp="69380" pop="A">
+    <adresse>A6 Aire des Cheres Ouest</adresse>
+    <ville>Les Cheres</ville>
+    <prix nom="Gazole" id="1" maj="2026-12-30T11:50:00" valeur="2.266" />
+    <prix nom="E10" id="5" maj="2026-12-30T11:50:00" valeur="2.121" />
+    <prix nom="SP98" id="6" maj="2026-12-30T11:50:00" valeur="2.221" />
+    <rupture id="3" nom="E85" debut="0216-03-02T00:00:00" fin="" />
+    <rupture id="2" nom="SP95" debut="2016-03-02T00:00:00" fin="" />
+    <rupture id="4" nom="GPLc" debut="2016-03-02T00:00:00" fin="" />
+  </pdv>
+  <pdv id="75007003" latitude="4885300" longitude="230800" cp="75007" pop="R">
+    <adresse>15 Avenue Duquesne</adresse>
+    <ville>PARIS</ville>
+    <prix nom="Gazole" id="1" maj="2026-09-15T21:46:47" valeur="2.9" />
+    <prix nom="SP98" id="6" maj="2026-09-15T21:46:47" valeur="2.88" />
+    <rupture id="3" nom="E85" debut="2022-10-21T11:49:15" fin="" type="temporaire" />
+    <rupture id="4" nom="GPLc" debut="2022-10-21T11:49:15" fin="" type="temporaire" />
+    <rupture id="5" nom="E10" debut="2022-10-21T11:49:15" fin="" type="temporaire" />
+    <rupture id="2" nom="SP95" debut="2023-04-06T11:15:56" fin="" type="temporaire" />
+  </pdv>
+  <pdv id="81600004" latitude="4387700" longitude="190900" cp="81600" pop="R">
+    <adresse>ZI les Xansos - Sortie 9 A68</adresse>
+    <ville>BRENS</ville>
+    <prix nom="Gazole" id="1" maj="2026-12-30T11:48:00" valeur="1.873" />
+    <prix nom="E10" id="5" maj="2026-12-30T11:48:00" valeur="1.928" />
+    <rupture id="2" nom="SP95" debut="2025-02-05T11:48:19" fin="" type="definitive" />
+    <rupture id="6" nom="SP98" debut="2025-02-05T11:48:19" fin="" type="definitive" />
+    <rupture id="3" nom="E85" debut="2026-12-24T08:44:00" fin="" type="temporaire" />
+    <rupture id="4" nom="GPLc" debut="2026-12-24T08:44:00" fin="" type="temporaire" />
+  </pdv>
+  </pdv_liste>

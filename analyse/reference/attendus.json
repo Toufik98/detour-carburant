@@ -1,0 +1,227 @@
+{
+ "regles": {
+  "contenu": "noeuds pdv dont le code postal commence par 26, plus ['10270009', '1430003', '2600007', '30360002', '6670007', '95470008', '99999001'] ; horaires et services retirés, le reste est identique au producteur",
+  "instant_reference_paris": "2026-12-31 11:40:36",
+  "publication_du_fichier_utc": "2026-12-31 10:40:36",
+  "horodatages": "les heures du XML sont des heures de Paris sans fuseau",
+  "coordonnees": "latitude et longitude divisées par 100000 ; distance orthodromique, rayon 6371,0088 km",
+  "doublons": "les noeuds prix strictement identiques d'une même station comptent une fois dans accord_flux",
+  "rupture_ouverte": "rupture sans date de fin",
+  "fermeture_active": "début absent ou antérieur ou égal à l'instant de référence, et fin absente ou postérieure ; une fermeture annoncée pour plus tard n'est pas active",
+  "detour_perdant": "voisine la moins chère à 10 km ou moins (à prix égal la plus proche), hors autoroute, prix de 7 jours au plus ; perdant si litres x écart < 2 x km x coût",
+  "seuil_km": "règles dans cet ordre : 1. coût kilométrique nul : null, quel que soit l'écart ; 2. écart nul ou négatif : 0 ; 3. sinon litres x écart / coût. null veut dire « pas de seuil », jamais « gagnant » : lire verdict",
+  "verdict": "signe du solde non arrondi : gain, équilibre ou perte. Avec un coût nul, il dépend du seul écart : gain s'il est positif, équilibre s'il est nul, perte s'il est négatif"
+ },
+ "comptes": {
+  "instantane": {
+   "stations": 123,
+   "noeuds_prix": 436,
+   "noeuds_rupture": 261,
+   "ruptures_temporaires_ouvertes": 27,
+   "stations_fermeture_active": 0
+  },
+  "quotidien": {
+   "stations": 126,
+   "noeuds_prix": 443,
+   "noeuds_rupture": 273,
+   "ruptures_temporaires_ouvertes": 26,
+   "stations_fermeture_active": 1
+  }
+ },
+ "prix_instantane": [
+  {
+   "carburant": "E10",
+   "prix": 101,
+   "min": 1.86,
+   "mediane": 1.917,
+   "max": 2.309,
+   "plus_de_7_jours": 22
+  },
+  {
+   "carburant": "E85",
+   "prix": 60,
+   "min": 0.829,
+   "mediane": 0.839,
+   "max": 1.089,
+   "plus_de_7_jours": 27
+  },
+  {
+   "carburant": "GPLc",
+   "prix": 23,
+   "min": 1.049,
+   "mediane": 1.147,
+   "max": 1.189,
+   "plus_de_7_jours": 9
+  },
+  {
+   "carburant": "Gazole",
+   "prix": 121,
+   "min": 1.831,
+   "mediane": 1.909,
+   "max": 2.276,
+   "plus_de_7_jours": 34
+  },
+  {
+   "carburant": "SP95",
+   "prix": 33,
+   "min": 1.898,
+   "mediane": 1.959,
+   "max": 2.03,
+   "plus_de_7_jours": 16
+  },
+  {
+   "carburant": "SP98",
+   "prix": 98,
+   "min": 1.918,
+   "mediane": 1.999,
+   "max": 2.459,
+   "plus_de_7_jours": 25
+  }
+ ],
+ "accord_flux": {
+  "communs": 433,
+  "instantane_seul": 3,
+  "quotidien_seul": 7,
+  "meme_horodatage": 291,
+  "meme_horodatage_meme_prix": 291
+ },
+ "constat_1_sur_echantillon": [
+  {
+   "carburant": "E10",
+   "litres": 40,
+   "euros_par_km": 0.2,
+   "stations_avec_voisine": 62,
+   "avec_voisine_moins_chere": 51,
+   "detour_perdant_meme_en_ligne_droite": 36,
+   "pct_perdant": 70.6,
+   "gain_brut_median_eur": 1.0
+  },
+  {
+   "carburant": "Gazole",
+   "litres": 40,
+   "euros_par_km": 0.2,
+   "stations_avec_voisine": 71,
+   "avec_voisine_moins_chere": 55,
+   "detour_perdant_meme_en_ligne_droite": 30,
+   "pct_perdant": 54.5,
+   "gain_brut_median_eur": 1.6
+  }
+ ],
+ "distances": [
+  {
+   "id_a": "26000005",
+   "id_b": "26000007",
+   "km": 0.369
+  },
+  {
+   "id_a": "26000005",
+   "id_b": "26000008",
+   "km": 3.187
+  },
+  {
+   "id_a": "26000005",
+   "id_b": "26000013",
+   "km": 2.274
+  },
+  {
+   "id_a": "26000005",
+   "id_b": "26000014",
+   "km": 1.476
+  },
+  {
+   "id_a": "26000005",
+   "id_b": "26000015",
+   "km": 3.085
+  }
+ ],
+ "calcul_detour": [
+  {
+   "litres": 40,
+   "ecart_eur_litre": 0.05,
+   "km_supplementaires": 12,
+   "euros_par_km": 0.2,
+   "economie_brute": 2.0,
+   "cout_detour": 2.4,
+   "solde": -0.4,
+   "seuil_km": 10.0,
+   "verdict": "perte"
+  },
+  {
+   "litres": 40,
+   "ecart_eur_litre": 0.05,
+   "km_supplementaires": 10,
+   "euros_par_km": 0.2,
+   "economie_brute": 2.0,
+   "cout_detour": 2.0,
+   "solde": 0.0,
+   "seuil_km": 10.0,
+   "verdict": "équilibre"
+  },
+  {
+   "litres": 40,
+   "ecart_eur_litre": 0.05,
+   "km_supplementaires": 12,
+   "euros_par_km": 0,
+   "economie_brute": 2.0,
+   "cout_detour": 0,
+   "solde": 2.0,
+   "seuil_km": null,
+   "verdict": "gain"
+  },
+  {
+   "litres": 40,
+   "ecart_eur_litre": 0,
+   "km_supplementaires": 12,
+   "euros_par_km": 0.2,
+   "economie_brute": 0,
+   "cout_detour": 2.4,
+   "solde": -2.4,
+   "seuil_km": 0.0,
+   "verdict": "perte"
+  },
+  {
+   "litres": 40,
+   "ecart_eur_litre": 0,
+   "km_supplementaires": 0,
+   "euros_par_km": 0.2,
+   "economie_brute": 0,
+   "cout_detour": 0.0,
+   "solde": 0.0,
+   "seuil_km": 0.0,
+   "verdict": "équilibre"
+  },
+  {
+   "litres": 40,
+   "ecart_eur_litre": -0.03,
+   "km_supplementaires": 5,
+   "euros_par_km": 0.2,
+   "economie_brute": -1.2,
+   "cout_detour": 1.0,
+   "solde": -2.2,
+   "seuil_km": 0.0,
+   "verdict": "perte"
+  },
+  {
+   "litres": 40,
+   "ecart_eur_litre": 0,
+   "km_supplementaires": 12,
+   "euros_par_km": 0,
+   "economie_brute": 0,
+   "cout_detour": 0,
+   "solde": 0,
+   "seuil_km": null,
+   "verdict": "équilibre"
+  },
+  {
+   "litres": 40,
+   "ecart_eur_litre": -0.03,
+   "km_supplementaires": 5,
+   "euros_par_km": 0,
+   "economie_brute": -1.2,
+   "cout_detour": 0,
+   "solde": -1.2,
+   "seuil_km": null,
+   "verdict": "perte"
+  }
+ ]
+}
