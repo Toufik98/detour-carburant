@@ -485,7 +485,10 @@ test("G4, lien ouvert sans API : saisir, effacer, retrouver les prix du lien", a
   await page.getByLabel("Prix à destination").fill("");
   await expect(page.locator("#etat")).toContainText("Prix partagés");
   await expect(verdict(page)).toHaveText("Vous perdez 0,84 €");
-  // Changer de carburant quitte le lien : restent les deux champs, pas un chargement sans fin.
+  // Stations inconnues sans l'API : changer de carburant quitte le lien, restent les deux champs, pas un chargement sans fin.
+  await page.goto("about:blank");
+  await page.goto(`./${from("26500004", "26000016")}&p=1905-1859&d=2026-12-31T11:40`);
+  await expect(page.locator(".totem-from")).toContainText("Station 26500004");
   await page.getByRole("radio", { name: "E10" }).check();
   await expect(verdict(page)).toHaveText("Saisissez deux prix pour voir le seuil.");
   // Une recherche en échec ne promet pas de champs.
