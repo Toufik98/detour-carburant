@@ -1,0 +1,16 @@
+:8080 {
+	# detour-carburant
+	redir /projects/detour-carburant /projects/detour-carburant/ permanent
+	handle /projects/detour-carburant/* {
+		uri strip_prefix /projects/detour-carburant
+		reverse_proxy detour-carburant-web:8080
+	}
+	handle /projects/detour-carburant/api/* {
+		uri strip_prefix /projects/detour-carburant
+		reverse_proxy detour-carburant-api:8000
+	}
+	handle /projects/detour-carburant/health {
+		uri strip_prefix /projects/detour-carburant
+		reverse_proxy detour-carburant-api:8000
+	}
+}

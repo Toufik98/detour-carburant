@@ -3,7 +3,7 @@
 [English](README.en.md)
 
 Cette station est moins chère : jusqu'à combien de kilomètres de détour y gagnez-vous vraiment ?
-Ce dépôt contient l'import des prix officiels, le calcul et l'API. L'interface reste à écrire.
+Le site répond dès l'ouverture avec un cas réel, puis laisse changer de station, de carburant, de litres et de kilomètres.
 
 ## Démarrer
 
@@ -15,11 +15,12 @@ docker compose up -d --build --wait
 docker compose run --rm detour-carburant-job-import
 ```
 
-L'API répond sur http://localhost:18500/api/v1/meta. Arrêter : `docker compose --profile jobs down`, avec `--volumes` pour effacer aussi les données.
+Ouvrir http://localhost:18500/projects/detour-carburant/. Arrêter : `docker compose --profile jobs down`, avec `--volumes` pour effacer aussi les données.
 
 ## Tester
 
 `./test.sh` construit l'image, lance ses tests, puis essaie deux imports et un retour en arrière sur l'extrait de référence, sans contacter le producteur.
+Avec Node 24 ou plus, `cd web && npm ci && npx playwright install chromium`, puis `E2E=1 ./test.sh` ajoute le parcours complet dans un navigateur.
 `./scan.sh` cherche ensuite des secrets et des failles connues.
 
 ## Fonctionnement
@@ -29,11 +30,17 @@ flowchart LR
   S[Producteur : deux archives XML] -->|chaque heure| J[detour-carburant-job-import]
   J -->|nouvel instantané| D[(data)]
   D -->|lecture seule| A[detour-carburant-api : FastAPI] --> P[Caddy partagé]
+  W[detour-carburant-web : pages statiques] --> P
 ```
 
 - **Import** (`api/app/importer.py`) : téléchargement conditionnel, contrôles, fichiers par département, puis bascule du lien `current`. Une erreur laisse l'instantané précédent en service. Les deux derniers sont gardés, avec les archives reçues.
 - **Calcul** (`api/app/detour.py`) : entiers en millièmes, aucun arrondi avant l'affichage. `api/tests/detour_cases.json` fixe les résultats attendus de toute autre version de la formule.
 - **API** (`api/app/features.py`) : schéma sous `/api/openapi.json`, points d'entrée sous `/api/v1/`.
+
+- **Interface** (`web/`) : TypeScript compilé par `tsc`, HTML et SVG, aucune bibliothèque dans le navigateur. `src/detour.ts` calcule, `src/view.ts` écrit le HTML, `src/app.ts` réagit.
+- **Première réponse** : `build.ts` appelle les mêmes fonctions que le navigateur pour écrire les pages. Le HTML contient donc un exemple daté, lisible sans JavaScript, que les prix actuels remplacent.
+- **Une seule formule, deux langages** : `web/reference/detour_cases.json` est une copie de `api/tests/detour_cases.json`, pour que `docker build web` marche sans option. `test.sh` refuse toute différence entre les deux. Après une modification : `cp api/tests/detour_cases.json web/reference/`.
+- **Vie privée** : le navigateur ne demande que des fichiers de département. Station, litres et kilomètres restent dans la page, et après « # » dans un lien partagé.
 
 | Accès | Contenu | Cache |
 | --- | --- | --- |
@@ -55,14 +62,16 @@ flowchart LR
 - Le département est formé des deux premiers chiffres du code postal, donc `20` pour la Corse.
 - Distances à vol d'oiseau : la route est au moins aussi longue.
 
+Police : [Overpass](https://github.com/RedHatOfficial/Overpass) 4.000, SIL Open Font License 1.1, servie depuis `web/public/fonts` avec sa licence.
+
 ## Restaurer
 
 Les données se reconstruisent : le plus simple est de relancer l'import. Pour revenir à l'instantané précédent :
 
 ```sh
-curl -s http://localhost:18500/health      # noter data.snapshot
+curl -s http://localhost:18500/projects/detour-carburant/health      # noter data.snapshot
 docker compose run --rm detour-carburant-job-import python -m app.importer --restore
-curl -s http://localhost:18500/health      # data.snapshot a changé
+curl -s http://localhost:18500/projects/detour-carburant/health      # data.snapshot a changé
 ```
 
 La commande vérifie d'abord l'empreinte des archives gardées. L'import suivant publie de nouveau les données du producteur.
