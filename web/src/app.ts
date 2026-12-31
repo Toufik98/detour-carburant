@@ -1,4 +1,4 @@
-import { defaultOrigin, distanceKm, type Fuel, invalid, proposed, rank, type Station, thousandths } from "./detour.ts";
+import { defaultOrigin, distanceKm, type Fuel, invalid, proposed, RADIUS_KM, rank, type Station, thousandths } from "./detour.ts";
 import { decode, encode, LIMITS, readNumber, type SeenPrice, type Shared } from "./link.ts";
 import { kilometres, type Lang, plain, TEXT } from "./text.ts";
 import * as view from "./view.ts";
@@ -26,6 +26,8 @@ let department = "26";
 let town: { postcode: string; key: string } | null = null;
 /** Vrai si le visiteur ou son lien a choisi le départ : le site n'en change plus de lui-même. */
 let picked = false;
+/** Vrai si l'arrivée vient du visiteur ou de son lien, pas du classement. */
+let aimed = false;
 let places: Place[] | null = null;
 let shared: Shared | null = null;
 /** Prix du lien ouvert, repris si le visiteur efface ceux qu'il a saisis. */
@@ -153,8 +155,14 @@ const complain = (input: HTMLInputElement, message: string | null) => {
 // ------------------------------------------------------------------ données
 class Late extends Error {}
 class Unknown extends Error {}
-async function get<T>(path: string, cache: RequestCache = "default"): Promise<T> {
-  const response = await fetch(new URL(path, API), { cache, signal: AbortSignal.timeout(15_000) });
+/** Une requête coupée sans réponse, comme au passage du wifi à la 4G, est relancée une seule fois. Une erreur du serveur est une réponse. */
+async function get<T>(path: string, cache: RequestCache = "default", again = true): Promise<T> {
+  const response = await fetch(new URL(path, API), { cache, signal: AbortSignal.timeout(15_000) }).catch((error: unknown) => {
+    // TypeError : connexion coupée. Les 15 secondes écoulées donnent une autre erreur, et l'attente a déjà été longue.
+    if (!again || !(error instanceof TypeError)) throw error;
+    return new Promise<void>((done) => { setTimeout(done, 1000); });
+  });
+  if (!response) return get(path, cache, false);
   if (response.status === 404) throw new Unknown();
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.json() as T;
@@ -197,41 +205,58 @@ async function load(code: string, choose: () => void, place: string | null = nul
 let retry: () => Promise<boolean> = () => start();
 const retryButton = () => document.querySelector<HTMLElement>('[data-action="retry"]');
 
-const best = () => {
-  const from = state.stations.find((s) => s.id === state.from);
-  return from && !invalid(from, state.fuel, state.now) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, state.typed)[0]?.id ?? null : null;
-};
+const find = (id: string | null) => state.stations.find((s) => s.id === id);
+const valid = (station: Station | undefined): station is Station => station !== undefined && !invalid(station, state.fuel, state.now);
+/** Arrivée proposée par le site : la mieux classée, s'il y en a une. */
+function goToBest(): void {
+  const from = find(state.from);
+  aimed = false;
+  state.to = valid(from) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, state.typed)[0]?.id ?? null : null;
+}
 function setTown(station: Station | undefined): void {
   if (station) town = { postcode: station.postcode, key: fold(station.city) };
 }
-/** Arrivée à garder si le départ change. Sans départ valable, le site n'en propose pas : elle vient du visiteur ou de son lien. */
-function chosen(): string | null {
-  const from = state.stations.find((s) => s.id === state.from);
-  return from && !invalid(from, state.fuel, state.now) ? null : state.to;
-}
-function goTo(kept: string | null): void {
-  const to = state.stations.find((s) => s.id === kept);
-  state.to = to && to.id !== state.from && !invalid(to, state.fuel, state.now) ? to.id : best();
+const chosen = () => (aimed ? find(state.to) : undefined);
+/** Arrivée à garder si le départ change : celle choisie alors que le départ n'avait pas de prix valable. */
+const waiting = () => (valid(find(state.from)) ? undefined : chosen());
+/** Garde l'arrivée choisie si son prix est valable et, quand le départ a changé, si elle est dans les 10 km du classement.
+ * Sinon la mieux classée la remplace, et la page le dit. */
+function goTo(kept: Station | undefined, before: string | null): void {
+  goToBest();
+  if (!kept || kept.id === state.from) return;
+  const [from, to] = [find(state.from), find(kept.id)];
+  const moved = state.from !== before;
+  const far = moved && !(from && to && (distanceKm(from, to) ?? Infinity) <= RADIUS_KM);
+  if (valid(to) && !far) {
+    aimed = true;
+    state.to = to.id;
+    // Les kilomètres saisis valaient pour l'autre départ.
+    if (moved) delete state.typed[to.id];
+    return;
+  }
+  const lost = t.lost(`${view.escape(kept.address)}, <span class="town">${view.escape(kept.city)}</span>`, to && !valid(to) ? t.noValidPrice : t.tooFar, state.to !== null);
+  source.notice = source.notice ? `${source.notice} ${lost}` : lost;
 }
 /** Départ choisi par le visiteur. */
 function chooseOrigin(id: string): void {
-  const kept = chosen();
+  const [kept, before] = [waiting(), state.from];
   picked = true;
   state.from = id;
-  goTo(kept);
+  goTo(kept, before);
   if (!here().some((s) => s.id === id)) setTown(state.stations.find((s) => s.id === id));
 }
 /** Départ choisi par le site dans la commune affichée, ou au plus près : la page dit alors pourquoi. */
-function propose(kept: string | null = null): void {
+function propose(kept?: Station, before = state.from): void {
   picked = false;
   const inside = here();
   const found = proposed(state.stations, inside, state.fuel, state.now, state.from);
   state.from = found?.id ?? null;
-  goTo(kept);
-  if (!inside[0] || (found && inside.includes(found))) return;
-  const name = (s: Station) => `${view.escape(s.postcode)} <span class="town">${view.escape(s.city)}</span>`;
-  const km = found && Math.min(...inside.map((s) => distanceKm(s, found) ?? Infinity));
-  source.notice ??= found ? t.elsewhere(name(inside[0]), name(found), t.crow(kilometres(thousandths(km!), lang))) : t.nowhere(name(inside[0]));
+  if (inside[0] && !(found && inside.includes(found))) {
+    const name = (s: Station) => `${view.escape(s.postcode)} <span class="town">${view.escape(s.city)}</span>`;
+    const km = found && Math.min(...inside.map((s) => distanceKm(s, found) ?? Infinity));
+    source.notice ??= found ? t.elsewhere(name(inside[0]), name(found), t.crow(kilometres(thousandths(km!), lang))) : t.nowhere(name(inside[0]));
+  }
+  goTo(kept, before);
 }
 
 function clearHand(): void {
@@ -268,6 +293,7 @@ async function start(): Promise<boolean> {
   if (!shared) return load("26", useDefault);
   const link = shared;
   Object.assign(state, { fuel: link.fuel, litres: link.litres, perKm: link.perKm, from: link.from, to: link.to });
+  aimed = true;
   if (link.km !== null) state.typed[link.to] = link.km;
   if (link.seen) {
     state.fixed = linked = { ...link.seen, by: "link" };
@@ -284,7 +310,7 @@ async function start(): Promise<boolean> {
     if (from && to) return;
     source.notice = link.seen ? t.seenGone : t.replaced;
     if (link.seen) return;
-    if (from) state.to = best();
+    if (from) goToBest();
     else useDefault();
   });
 }
@@ -366,7 +392,7 @@ document.addEventListener("click", (event) => {
     const { from, to } = state;
     leaveLink();
     if (!state.stations.some((s) => s.id === from)) useDefault();
-    else if (!state.stations.some((s) => s.id === to)) state.to = best();
+    else if (!state.stations.some((s) => s.id === to)) goToBest();
     state.scale = 0;
     render(true);
     $("verdict").focus();
@@ -374,7 +400,10 @@ document.addEventListener("click", (event) => {
   if (button.dataset.from || button.dataset.to) {
     leaveLink();
     if (button.dataset.from) chooseOrigin(button.dataset.from);
-    else state.to = button.dataset.to!;
+    else {
+      state.to = button.dataset.to!;
+      aimed = true;
+    }
     state.scale = 0;
     render(true);
     // En deux colonnes, ne bouger que si le bouton a disparu.
@@ -386,7 +415,7 @@ $("carburants").addEventListener("change", (event) => {
   leaveLink();
   const kept = chosen();
   state.fuel = (event.target as HTMLInputElement).value as Fuel;
-  if (picked || !state.live) goTo(kept);
+  if (picked || !state.live) goTo(kept, state.from);
   else propose(kept);
   state.scale = 0;
   render(true);
@@ -438,11 +467,11 @@ function choosePlace(place: Place): void {
   $("resultats").innerHTML = "";
   $("recherche-etat").textContent = "";
   leaveLink();
-  const kept = chosen();
+  const [kept, before] = [waiting(), state.from];
   const choose = () => {
     town = { postcode: place.postcode, key: fold(place.city) };
     state.from = null;
-    propose(kept);
+    propose(kept, before);
   };
   void load(place.department, choose, name).then((done) => {
     if (!done) retryButton()?.focus();

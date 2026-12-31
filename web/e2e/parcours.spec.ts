@@ -2,7 +2,7 @@
  * L'horloge du navigateur est fixée au 31 décembre 2026, 11:40:36 à Paris ; son fuseau est New York (D11).
  * Les stations dont l'état dépend de l'heure de l'import viennent des cas de référence, par interception. */
 import { readFileSync } from "node:fs";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 import { FINDINGS } from "../pages.ts";
 import type { Station } from "../src/detour.ts";
 
@@ -985,4 +985,127 @@ test("sans arrivée ou sans départ possible, les textes disent ce qui manque", 
   await expect(verdict(page)).toHaveText("Aucun départ au prix valable à 10 km");
   await expect(page.locator("#liste-avant")).toHaveText("Aucune station proche n'a de prix valable pour ce carburant.");
   await expect(page.locator("body")).not.toContainText("Choisissez une station de départ qui affiche un prix");
+});
+
+const PRADEAUX = "83270003", BEAUSSET = "83150002", CAPITAINERIE = "83150003";
+/** Toutes vendent aussi de l'E10, au prix du Gazole, sauf celles qui sont nommées. */
+const withE10 = (...without: string[]) => (s: Station): Station => without.includes(s.id) ? s
+  : { ...s, fuels: { ...s.fuels, E10: s.id === CAPITAINERIE ? { ...s.fuels.Gazole, updated_at: "2026-12-31T09:00:05+01:00" } : s.fuels.Gazole } };
+const LOST = {
+  "": { far: "L'arrivée choisie, 255 Rte de Bandol, RN559, Sanary-sur-Mer, est trop loin, à plus de 10 km à vol d'oiseau", fuel: "L'arrivée choisie, ZAC DES PRADEAUX, Saint-Cyr-sur-Mer, n'a pas de prix valable pour ce carburant",
+    replaced: " : la mieux classée la remplace.", dropped: " : elle n'est pas gardée." },
+  "en/": { far: "The destination you chose, 255 Rte de Bandol, RN559, Sanary-sur-Mer, is too far, more than 10 km in a straight line", fuel: "The destination you chose, ZAC DES PRADEAUX, Saint-Cyr-sur-Mer, has no valid price for this fuel",
+    replaced: ": the top-ranked station replaces it.", dropped: ": it has not been kept." },
+} as const;
+const LOST_ANY = /arrivée choisie|destination you chose/;
+
+for (const lang of ["", "en/"] as const) test(`arrivée gardée : à 10 km du nouveau départ seulement, sinon la page le dit ${lang}`, async ({ page }) => {
+  // Fréjus est à une soixantaine de kilomètres de Bandol, dans le même département.
+  const frejus = (n: number, price: number): Station => ({ ...BANDOL[0]!, id: `8360000${n}`, postcode: "83600", city: "Fréjus", address: `Station ${n}`, lat: 43.43 + n / 100, lon: 6.73,
+    fuels: { ...BANDOL[0]!.fuels, Gazole: { status: "priced", price, updated_at: cases.now, outlier: false } } });
+  for (const [others, end] of [[[frejus(1, 1.95), frejus(2, 1.85)], LOST[lang].replaced], [[frejus(1, 1.95)], LOST[lang].dropped]] as const) {
+    await bandol(page);
+    await page.route("**/api/v1/departments/83/stations", (route) => route.fulfill({ json: { department: "83", file_time: cases.now, stations: [...BANDOL, ...others] } }));
+    await page.route("**/api/v1/places", (route) => route.fulfill({ json: [{ postcode: "83600", city: "FREJUS", department: "83", stations: 2 }] }));
+    await page.goto("about:blank");
+    await open(page, `${lang}${from(CAPITAINERIE, BEAUSSET)}`);
+    await page.locator('#mieux [data-to="83110002"]').click();
+    await page.locator("#recherche").fill("frejus");
+    await page.locator("#resultats button").first().click();
+    await expect(page.locator(".totem-from")).toContainText("Station 1");
+    await expect(page.locator(".totem-to")).not.toContainText("255 Rte de Bandol");
+    if (others.length > 1) await expect(page.locator(".totem-to")).toContainText("Station 2");
+    await expect(page.locator("#etat")).toContainText(LOST[lang].far + end);
+  }
+});
+
+for (const lang of ["", "en/"] as const) test(`changement de carburant : l'arrivée choisie reste si son prix est valable, sinon la page le dit ${lang}`, async ({ page }) => {
+  const fuel = (name: string) => page.getByRole("radio", { name, exact: true }).check();
+  await bandol(page, withE10());
+  await open(page, `${lang}${from(BEAUSSET, "83110002")}`);
+  await page.locator(`#mieux [data-to="${PRADEAUX}"]`).click();
+  await fuel("E10");
+  await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+  await expect(page.locator("#calcul")).toContainText("€");
+  await expect(page.locator("#etat")).not.toContainText(LOST_ANY);
+  // Départ sans prix valable en Gazole, valable en E10 : l'arrivée suit dans les deux sens.
+  await page.locator("#depart").selectOption(CAPITAINERIE);
+  await fuel("Gazole");
+  await page.locator(`#mieux [data-to="${PRADEAUX}"]`).click();
+  await fuel("E10");
+  await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+  await fuel("Gazole");
+  await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+  // Sans prix valable : dit une fois ; le premier carburant ne la rend pas.
+  await bandol(page, withE10(PRADEAUX));
+  await page.goto("about:blank");
+  await open(page, `${lang}${from(BEAUSSET, "83110002")}`);
+  await page.locator(`#mieux [data-to="${PRADEAUX}"]`).click();
+  await fuel("E10");
+  await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol");
+  await expect(page.locator("#etat")).toContainText(LOST[lang].fuel + LOST[lang].replaced);
+  await fuel("Gazole");
+  await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol");
+  await expect(page.locator("#etat")).not.toContainText(LOST_ANY);
+  // GPLc : ni arrivée ni remplaçante.
+  await page.locator(`#mieux [data-to="${PRADEAUX}"]`).click();
+  await fuel("GPLc");
+  await expect(page.locator("#etat")).toContainText(LOST[lang].fuel + LOST[lang].dropped);
+});
+
+test("arrivée d'un lien : gardée au changement de carburant, et au changement d'un départ non valable", async ({ page }) => {
+  await bandol(page, withE10());
+  const dates = "&p=1899-1879&d=2026-12-31T11:40&u=2026-12-31T08:00:05Z~2026-12-31T07:16:13Z";
+  for (const more of ["", dates]) {
+    await page.goto("about:blank");
+    await open(page, from(BEAUSSET, PRADEAUX, more));
+    await page.getByRole("radio", { name: "E10" }).check();
+    await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+    // Les kilomètres du lien valaient pour son départ, pas pour le suivant.
+    await page.goto("about:blank");
+    await open(page, from(CAPITAINERIE, PRADEAUX, `&km=30${more}`));
+    await page.locator("#depart").selectOption(BEAUSSET);
+    await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
+    await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
+    await expect(page.locator("#etat")).not.toContainText(LOST_ANY);
+  }
+  // Une arrivée proposée par le site n'a pas à être gardée, ni regrettée.
+  await page.goto("about:blank");
+  await bandol(page, withE10("83110002"));
+  await open(page);
+  await choose(page, "bandol");
+  await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol");
+  await page.getByRole("radio", { name: "E10" }).check();
+  await expect(page.locator(".totem-to")).not.toContainText("255 Rte de Bandol");
+  await expect(page.locator("#etat")).not.toContainText(LOST_ANY);
+});
+
+for (const lang of ["", "en/"]) test(`requête coupée : un seul nouvel essai, seulement sans réponse ${lang}`, async ({ page }) => {
+  const again = page.getByRole("button", { name: lang ? "Retry" : "Réessayer" });
+  let asked: number[] = [];
+  let answer: (route: Route) => Promise<void> = (route) => route.abort("failed");
+  await page.route("**/api/v1/departments/26/stations", (route) => { asked.push(Date.now()); return answer(route); });
+  // Coupée deux fois : « Réessayer », sans insister.
+  await page.goto(`./${lang}`);
+  await expect(again).toBeVisible();
+  expect(asked).toHaveLength(2);
+  expect(asked[1]! - asked[0]!).toBeGreaterThan(900);
+  await page.waitForTimeout(1500);
+  expect(asked).toHaveLength(2);
+  // Coupée une fois : les prix arrivent sans rien demander au visiteur.
+  asked = [];
+  answer = (route) => asked.length === 1 ? route.abort("failed") : route.continue();
+  await page.goto("about:blank");
+  await page.goto(`./${lang}`);
+  await ready(page);
+  await expect(again).toHaveCount(0);
+  expect(asked).toHaveLength(2);
+  // Une erreur du serveur est une réponse.
+  asked = [];
+  answer = (route) => route.fulfill({ status: 503, body: "" });
+  await page.goto("about:blank");
+  await page.goto(`./${lang}`);
+  await expect(again).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(asked).toHaveLength(1);
 });
