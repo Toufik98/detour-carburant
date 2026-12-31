@@ -2,10 +2,34 @@
 import { compute, distanceKm, rank, type Station, thousandths } from "./src/detour.ts";
 import { kilometres, type Lang, longDate, longMoment, money, TEXT } from "./src/text.ts";
 import * as view from "./src/view.ts";
+import { type App, share as tags, sitemap as write } from "./share.ts";
 
 export const BASE = "/projects/detour-carburant/";
 const SITE = "https://tferhat.com";
-const PATHS = { home: { fr: "", en: "en/" }, method: { fr: "methode/", en: "en/method/" } } as const;
+const PATHS = { home: { fr: "", en: "en/" }, method: { fr: "methode/", en: "en/method/" }, missing: { fr: "", en: "en/" } } as const;
+const APP: App = {
+  root: SITE + BASE,
+  home: PATHS.home,
+  name: { fr: TEXT.fr.title, en: TEXT.en.title },
+  summary: {
+    fr: "Cette station est moins chère : jusqu'à combien de kilomètres de détour y gagnez-vous vraiment ?",
+    en: "This station is cheaper: how many kilometres of detour before you lose money?",
+  },
+  category: "UtilitiesApplication",
+  picture: {
+    fr: "Exemple du 31 décembre 2026 à Valence : gazole à 1,898 € au départ, 1,859 € dans la station moins chère. Rentable sous 7,8 km de détour pour 40 L.",
+    en: "Example from 31 December 2026 in Valence: diesel at €1.898 at the start, €1.859 at the cheaper station. Worth it under 7.8 km of detour for 40 L.",
+  },
+  data: [{
+    name: { fr: "Prix des carburants", en: "Fuel prices" },
+    description: { fr: "Prix, ruptures et fermetures déclarés par les stations-service françaises.", en: "Prices, shortages and closures reported by French filling stations." },
+    url: "https://www.prix-carburants.gouv.fr/rubrique/opendata/",
+    by: { publisher: { fr: "DGCCRF", en: "DGCCRF" } },
+    license: { fr: "Licence Ouverte v2.0", en: "Open Licence v2.0" },
+    licenseUrl: "https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf",
+  }],
+};
+export const sitemap = (): string => write(APP, [PATHS.home, PATHS.method]);
 
 /** Constats figés au 31 décembre 2026, les mêmes que « findings » dans /api/v1/meta : le parcours de test les compare. */
 export const FINDINGS = { stations: 5001, losing: 2489, otherPays: 372, percent: "49,8", percentAt10: "29,3", older: "25,8" };
@@ -16,7 +40,7 @@ const count = (n: number, lang: Lang) => n.toLocaleString(lang === "fr" ? "fr-FR
 const share = (n: number, lang: Lang) => `${(n / FINDINGS.stations * 100).toLocaleString(lang === "fr" ? "fr-FR" : "en-GB", { maximumFractionDigits: 1, minimumFractionDigits: 1 })}${lang === "fr" ? "\u00a0%" : "%"}`;
 const decimal = (text: string, lang: Lang) => (lang === "fr" ? `${text}\u00a0%` : `${text.replace(",", ".")}%`);
 
-function shell(lang: Lang, page: "home" | "method", title: string, description: string, body: string, script = ""): string {
+function shell(lang: Lang, page: keyof typeof PATHS, title: string, description: string, body: string, script = ""): string {
   const other = lang === "fr" ? "en" : "fr";
   const heading = page === "home" ? `<h1>${TEXT[lang].title}</h1>` : `<p class="home"><a href="${BASE}${PATHS.home[lang]}">${TEXT[lang].title}</a></p>`;
   // Espaces insécables : pas de nombre séparé de son unité, ni de signe double en début de ligne.
@@ -29,9 +53,7 @@ function shell(lang: Lang, page: "home" | "method", title: string, description: 
 <title>${title}</title>
 <meta name="description" content="${description}">
 <meta name="theme-color" content="#1f2226">
-<link rel="canonical" href="${SITE}${BASE}${PATHS[page][lang]}">
-<link rel="alternate" hreflang="fr" href="${SITE}${BASE}${PATHS[page].fr}">
-<link rel="alternate" hreflang="en" href="${SITE}${BASE}${PATHS[page].en}">
+${page === "missing" ? `<meta name="robots" content="noindex">` : tags(APP, lang, PATHS[page], title, description)}
 <link rel="icon" href="${BASE}favicon.svg" type="image/svg+xml">
 <link rel="preload" href="${BASE}fonts/overpass-4.000.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${BASE}style.css">
@@ -46,6 +68,7 @@ ${text}
 <p>${lang === "fr" ? "Source : prix des carburants, DGCCRF," : "Source: fuel prices, DGCCRF,"} <a href="https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf">${lang === "fr" ? "Licence Ouverte v2.0" : "Open Licence v2.0"}</a>. ${
   lang === "fr" ? "Les enseignes n'y figurent pas." : "It does not include brand names."}</p>
 <p>${page === "home" ? `<a href="${BASE}${PATHS.method[lang]}">${lang === "fr" ? "Méthode et limites" : "Method and limits"}</a>` : `<a href="${BASE}${PATHS.home[lang]}">${lang === "fr" ? "Retour au calcul" : "Back to the calculation"}</a>`}</p>
+<p>${lang === "fr" ? "Un projet de" : "A project by"} <a href="https://tferhat.com/me/">Toufik Ferhat</a>.</p>
 </footer>
 </body>
 </html>
@@ -105,9 +128,7 @@ ${field("cout", fr ? "Coût au kilomètre (hypothèse à ajuster)" : "Cost per k
 ${elsewhere(lang)}
 </div>
 <script type="application/json" id="exemple">${JSON.stringify({ now, stations }).replace(/</g, "\\u003c")}</script>`;
-  return shell(lang, "home", t.title, fr
-    ? "Cette station est moins chère : jusqu'à combien de kilomètres de détour y gagnez-vous vraiment ?"
-    : "This station is cheaper: how many kilometres of detour before you lose money?", body,
+  return shell(lang, "home", t.title, APP.summary[lang], body,
   `<script src="${BASE}lien.js"></script>\n<script type="module" src="${BASE}app/app.js"></script>\n${["detour", "link", "text", "view"].map((name) => `<link rel="modulepreload" href="${BASE}app/${name}.js">\n`).join("")}`);
 }
 
@@ -201,5 +222,5 @@ export function method(lang: Lang, stations: Station[], now: string): string {
   return shell(lang, "method", `${title} · ${TEXT[lang].title}`, fr ? "Formule, sources, exclusions et limites du calcul de détour." : "Formula, sources, exclusions and limits of the detour calculation.", body);
 }
 
-export const missing = (): string => shell("fr", "method", "Page introuvable", "Page introuvable", `<article class="text"><h1>Page introuvable</h1>
+export const missing = (): string => shell("fr", "missing", "Page introuvable", "Page introuvable", `<article class="text"><h1>Page introuvable</h1>
 <p><a href="${BASE}">Le détour vaut-il le plein ?</a></p><p lang="en">Page not found. <a href="${BASE}en/">Is the detour worth the fill-up?</a></p></article>`);

@@ -1,5 +1,11 @@
 # Changements
 
+## 1.0.4
+- Liens partagés : image d'aperçu en français et en anglais, avec l'exemple daté de la page d'accueil.
+- Moteurs de recherche : plan de site et données structurées, avec la source et sa licence.
+- Page introuvable : elle ne se présente plus comme la page de méthode aux moteurs de recherche.
+- Pied de page : l'auteur du projet.
+
 ## 1.0.3
 - Distance encore inconnue : plus de montant positif ni de flèche sur la route. La page donne le seuil et dit que la distance manque pour conclure. Une perte reste affichée.
 - Impression avec les arrière-plans : le verdict se lit, noir sur blanc.
