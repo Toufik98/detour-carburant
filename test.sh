@@ -15,16 +15,17 @@ for file in */Dockerfile; do
   docker build -t "ghcr.io/toufik98/detour-carburant-$part:$TAG" "$part"
 done
 trap 'docker compose --profile jobs down --volumes' EXIT
+docker compose --profile jobs down --volumes
 docker compose up -d --wait
 get() { curl -fsS --retry 5 --retry-connrefused --retry-delay 1 "http://127.0.0.1:${PORT}/projects/detour-carburant$1"; }
 job() { docker compose run --rm -T -e SOURCE_URL=sample detour-carburant-job-import "$@"; }
 
-# Sans -q : grep fermerait le tube avant la fin de la page, et curl échouerait.
-get / | grep 'Rentable sous 7,8' >/dev/null
-get /en/ | grep 'Worth it under 7.8' >/dev/null
+# Réponse lue en entier d'abord : un grep qui s'arrête tôt ferait échouer curl.
+[[ $(get /) == *'Rentable sous 7,8'* ]]
+[[ $(get /en/) == *'Worth it under 7.8'* ]]
 if get /absent.js 2>/dev/null; then echo "Un fichier absent doit répondre 404" >&2; exit 1; fi
 get /health | grep -q "\"version\":\"$TAG\",\"data\":null"
-get /api/openapi.json | grep -q '"openapi"'
+[[ $(get /api/openapi.json) == *'"openapi"'* ]]
 # Deux imports de suite donnent les mêmes fichiers.
 job; first=$(get /api/v1/departments/26/stations | sha256sum); one=$(get /health)
 job; second=$(get /api/v1/departments/26/stations | sha256sum); two=$(get /health)
