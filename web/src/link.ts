@@ -1,5 +1,15 @@
 /** Lien partageable. Tout est après « # » : le navigateur ne l'envoie jamais au serveur. */
-import { FUELS, type Fuel, thousandths } from "./detour.ts";
+import { FUELS, type Fuel, type Station, thousandths } from "./detour.ts";
+
+/** Prix vu par l'auteur du lien, avec de quoi le juger sans l'API : date de déclaration, prix hors norme, fermeture. */
+export interface SeenPrice {
+  price: number;
+  updated_at: string | null;
+  outlier: boolean;
+  closure: Station["closure"];
+}
+/** at : heure du fichier, à ne pas confondre avec la date de déclaration de chaque prix. */
+export interface Seen { from: SeenPrice; to: SeenPrice; at: string }
 
 export interface Shared {
   from: string;
@@ -11,8 +21,8 @@ export interface Shared {
   km: number | null;
   /** Seulement si l'identifiant de la station de départ ne donne pas son département. */
   department?: string;
-  /** Prix vus par l'auteur du lien et heure de leur fichier. Absents : prix actuels. */
-  seen: { from: number; to: number; at: string } | null;
+  /** Absent : prix actuels. */
+  seen: Seen | null;
 }
 
 export const LIMITS = { litres: [1, 1000], perKm: [0, 10], km: [0, 5000], price: [0.1, 9.999] } as const;
@@ -25,12 +35,31 @@ export function readNumber(text: string, [min, max]: readonly [number, number]):
   return value >= min && value <= max ? thousandths(value) : null;
 }
 
+const utc = (iso: string) => `${new Date(iso).toISOString().slice(0, 19)}Z`;
+/** Date qui existe vraiment : « 2026-02-31 » ne revient pas identique. */
+const real = (iso: string) => !Number.isNaN(Date.parse(iso)) && new Date(iso).toISOString().startsWith(iso.slice(0, -1));
+
+/** « o » : hors norme. « p » : fermée définitivement. « c », puis la date de fin si elle est connue : fermeture annoncée. */
+const writeState = ({ outlier, closure }: SeenPrice) =>
+  (outlier ? "o" : "") + (closure ? (closure.type === "permanent" ? "p" : `c${closure.until ? utc(closure.until) : ""}`) : "");
+function readState(text: string): Pick<SeenPrice, "outlier" | "closure"> | null {
+  const found = /^(o?)(?:(p)|(c)(20[\d:TZ-]{18})?)?$/.exec(text);
+  if (!found || (found[4] && !real(found[4]))) return null;
+  return { outlier: found[1] === "o", closure: found[2] ? { type: "permanent", from: null, until: null }
+    : found[3] ? { type: "temporary", from: null, until: found[4] ?? null } : null };
+}
+
 export function encode(shared: Shared): string {
   const parts = [
     `f=${shared.from}`, `t=${shared.to}`, `c=${shared.fuel}`, `l=${shared.litres / 1000}`, `k=${(shared.perKm / 1000).toFixed(shared.perKm % 10 ? 3 : 2)}`,
   ];
   if (shared.km !== null) parts.push(`km=${shared.km / 1000}`);
-  if (shared.seen) parts.push(`p=${shared.seen.from}-${shared.seen.to}`, `d=${shared.seen.at}`);
+  if (shared.seen) {
+    const { from, to, at } = shared.seen;
+    const both = (write: (seen: SeenPrice) => string) => `${write(from)}~${write(to)}`;
+    parts.push(`p=${from.price}-${to.price}`, `d=${at}`, `u=${both(({ updated_at }) => (updated_at ? utc(updated_at) : ""))}`);
+    if (both(writeState) !== "~") parts.push(`s=${both(writeState)}`);
+  }
   if (shared.department && shared.department !== departmentOf(shared.from)) parts.push(`dep=${shared.department}`);
   return `#${parts.join("&")}`;
 }
@@ -45,12 +74,18 @@ export function decode(hash: string): Shared | "broken" | null {
   const perKm = readNumber(get("k"), LIMITS.perKm);
   const km = values.has("km") ? readNumber(get("km"), LIMITS.km) : null;
   const prices = /^(\d{3,4})-(\d{3,4})$/.exec(get("p"));
-  const dated = /^20\d\d-[01]\d-[0-3]\dT[0-2]\d:[0-5]\d$/.test(get("d"));
+  // Sans « u », la date de déclaration est inconnue : l'écran le dit.
+  const declared = /^(20[\d:TZ-]{18})?~(20[\d:TZ-]{18})?$/.exec(values.has("u") ? get("u") : "~");
+  const states = (values.has("s") ? get("s") : "~").split("~").map(readState);
+  const [first, second] = states;
+  const sound = /^20\d\d-\d\d-\d\dT\d\d:\d\d$/.test(get("d")) && real(`${get("d")}Z`)
+    && declared?.slice(1).every((date) => !date || real(date)) && states.length === 2 && first && second;
   if (!/^\d{4,9}$/.test(get("f")) || !/^\d{4,9}$/.test(get("t")) || !fuel || litres === null || perKm === null
-    || (values.has("km") && km === null) || (values.has("p") && !(prices && dated))) return "broken";
+    || (values.has("km") && km === null) || (values.has("p") && !(prices && sound))) return "broken";
   return { from: get("f"), to: get("t"), fuel, litres, perKm, km,
     department: /^\d\d$/.test(get("dep")) ? get("dep") : departmentOf(get("f")),
-    seen: prices ? { from: Number(prices[1]), to: Number(prices[2]), at: get("d") } : null };
+    seen: prices && sound ? { from: { price: Number(prices[1]), updated_at: declared![1] ?? null, ...first },
+      to: { price: Number(prices[2]), updated_at: declared![2] ?? null, ...second }, at: get("d") } : null };
 }
 
 /** Les identifiants à sept chiffres ont perdu le zéro initial de leur département. */

@@ -1,10 +1,11 @@
 import { defaultOrigin, exclusion, type Fuel, rank, type Station } from "./detour.ts";
-import { decode, encode, LIMITS, readNumber, type Shared } from "./link.ts";
+import { decode, encode, LIMITS, readNumber, type SeenPrice, type Shared } from "./link.ts";
 import { type Lang, plain, TEXT } from "./text.ts";
 import * as view from "./view.ts";
 
 interface Place { postcode: string; city: string; department: string; stations: number }
 interface Meta { file_time: string | null; stale: boolean; sample: boolean }
+interface Department { file_time: string | null; stations: Station[] }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const lang = document.documentElement.lang as Lang;
@@ -16,15 +17,17 @@ const inputs = { km: $<HTMLInputElement>("km"), litres: $<HTMLInputElement>("lit
 const hand = { from: $<HTMLInputElement>("prix-depart"), to: $<HTMLInputElement>("prix-destination") };
 
 const state: view.State = {
-  lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(example.now), stations: example.stations,
+  lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(example.now), live: false, stations: example.stations,
   from: example.stations[0]!.id, to: example.stations[1]!.id, typed: {}, fixed: null, scale: 0,
 };
-const source: view.Source = { phase: "example", live: false, fileTime: example.now, stale: false, sample: false, seenAt: null, notice: null };
+const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null };
 let department = "26";
 /** Commune affichée dans la liste des départs. */
 let town: { postcode: string; key: string } | null = null;
 let places: Place[] | null = null;
 let shared: Shared | null = null;
+/** Prix du lien ouvert, repris si le visiteur efface ceux qu'il a saisis. */
+let linked: view.State["fixed"] = null;
 let request = 0;
 
 const fold = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -44,22 +47,60 @@ function swap(id: string, html: string): void {
   if (active?.dataset.to) node.querySelector<HTMLElement>(`[data-to="${active.dataset.to}"]`)?.focus();
 }
 
+/** Lignes déjà à l'écran : seules celles qui changent sont réécrites ou déplacées. */
+const lines = new WeakMap<Element, string>();
+function fill(id: string, rows: [id: string, html: string][]): void {
+  const node = $(id);
+  const focused = node.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.to : undefined;
+  const wanted = new Set(rows.map(([key]) => key));
+  const known = new Map<string, HTMLElement>();
+  for (const li of [...node.children] as HTMLElement[]) {
+    if (wanted.has(li.dataset.row!)) known.set(li.dataset.row!, li);
+    else li.remove();
+  }
+  let next = node.firstElementChild;
+  for (const [key, html] of rows) {
+    let li = known.get(key);
+    if (!li) {
+      li = document.createElement("li");
+      li.dataset.row = key;
+    }
+    if (lines.get(li) !== html) {
+      li.innerHTML = html;
+      lines.set(li, html);
+    }
+    if (li === next) next = next.nextElementSibling;
+    else node.insertBefore(li, next);
+  }
+  if (focused && document.activeElement === document.body) node.querySelector<HTMLElement>(`[data-to="${focused}"]`)?.focus();
+}
+
 let announcement = 0;
-function render(announce = false): view.Model {
+function announce(m: view.Model): void {
+  clearTimeout(announcement);
+  announcement = window.setTimeout(() => { $("annonce").textContent = view.spoken(m); }, 600);
+}
+
+const figures = document.querySelector<HTMLDetailsElement>(".figures")!;
+const more = $<HTMLDetailsElement>("suite");
+/** Ce qui dépend des kilomètres. Un volet fermé attend d'être ouvert pour être écrit. */
+function renderTrip(): view.Model {
   const m = view.model(state);
   state.scale = m.scale;
-  swap("etat", view.status(source, lang));
-  swap("totems", view.totems(m));
-  $("verdict").textContent = view.sign(m);
+  const sign = view.sign(m);
+  if ($("verdict").textContent !== sign) $("verdict").textContent = sign;
   $("verdict").dataset.tone = view.verdict(m)?.tone ?? "none";
   swap("calcul", view.sums(m));
   swap("encart", view.aside(m));
   swap("route", view.road(m));
   swap("note-km", view.kmNote(m));
-  swap("tableau", view.table(m));
-  swap("carburants", view.fuels(state));
-  swap("depart", view.origins(state, here()));
-  swap("liste", source.live ? view.list(m, here()) : `<p class="empty">${source.phase === "error" ? t.noList : t.waiting}</p>`);
+  if (figures.open) swap("tableau", view.table(m));
+  swap("liste-avant", state.live ? view.listHead(m) : `<p class="empty">${source.phase === "error" ? t.noList : t.waiting}</p>`);
+  fill("mieux", view.ways(m, 0, view.LONG));
+  const rest = m.rows.length - view.LONG;
+  more.hidden = rest <= 0;
+  if (rest > 0) swap("suite-titre", t.others(rest));
+  fill("reste", more.open ? view.ways(m, view.LONG) : []);
 
   cursor.max = String(m.scale);
   cursor.value = String((m.km ?? 0) / 1000);
@@ -68,17 +109,27 @@ function render(announce = false): view.Model {
   cursor.setAttribute("aria-valuetext", view.spoken(m));
   if (document.activeElement !== inputs.km && inputs.km.getAttribute("aria-invalid") !== "true") inputs.km.value = m.km === null ? "" : m.typed ? plain(m.km, lang) : plain(m.km, lang, 1, 1);
   $("minimum").hidden = !m.typed || m.straight === null;
-  $("manuel").hidden = source.phase !== "error" || source.live || state.fixed?.by === "link";
-  $("copier").hidden = !shareable(m, true);
-  $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
-  const other = $<HTMLAnchorElement>("langue");
-  other.hash = shareable(m, source.seenAt !== null) ?? "";
-  if (announce) {
-    clearTimeout(announcement);
-    announcement = window.setTimeout(() => { $("annonce").textContent = view.spoken(m); }, 600);
-  }
+  $("copier").hidden = m.priceFrom === null || m.priceTo === null || !shareable(m, true);
+  $<HTMLAnchorElement>("langue").hash = shareable(m, state.fixed?.by === "link") ?? "";
   return m;
 }
+
+/** Tout l'écran, après un changement de prix, de station ou de réglage. */
+function render(spoken = false): void {
+  const m = renderTrip();
+  swap("etat", view.status(source, m));
+  swap("totems", view.totems(m));
+  swap("carburants", view.fuels(state));
+  swap("depart", view.origins(state, here()));
+  swap("liste-suite", state.live ? view.listTail(m, here()) : "");
+  $("reponse").dataset.phase = source.phase;
+  if (source.phase !== "loading") delete document.documentElement.dataset.link;
+  $("manuel").hidden = source.phase !== "error";
+  $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
+  if (spoken) announce(m);
+}
+figures.addEventListener("toggle", () => renderTrip());
+more.addEventListener("toggle", () => renderTrip());
 
 const complain = (input: HTMLInputElement, message: string | null) => {
   $(`${input.id}-erreur`).textContent = message ?? "";
@@ -87,39 +138,50 @@ const complain = (input: HTMLInputElement, message: string | null) => {
 
 // ------------------------------------------------------------------ données
 class Late extends Error {}
-async function get<T>(path: string): Promise<T> {
-  const response = await fetch(new URL(path, API), { signal: AbortSignal.timeout(15_000) });
+class Unknown extends Error {}
+async function get<T>(path: string, cache: RequestCache = "default"): Promise<T> {
+  const response = await fetch(new URL(path, API), { cache, signal: AbortSignal.timeout(15_000) });
+  if (response.status === 404) throw new Unknown();
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.json() as T;
 }
 
-/** Charge un département, puis laisse choisir les stations. La requête ne nomme que le département. */
-async function load(code: string, choose: () => void): Promise<void> {
+/** Charge un département, puis laisse choisir les stations. La requête ne nomme que le département.
+ * Vrai si les nouveaux prix sont à l'écran. */
+async function load(code: string, choose: () => void, place: string | null = null): Promise<boolean> {
   const mine = ++request;
-  const failed = source.phase === "error";
+  const spoken = place !== null || source.phase === "error";
   source.phase = "loading";
-  retry = () => load(code, choose);
+  retry = () => load(code, choose, place);
   render();
   try {
-    const [meta, found] = await Promise.all([get<Meta>("meta"), get<{ stations: Station[] }>(`departments/${code}/stations`)]);
+    const path = `departments/${code}/stations`;
+    let [meta, found] = await Promise.all([get<Meta>("meta"), get<Department>(path)]);
+    // Le cache peut rendre un fichier plus ancien que meta : le redemander. L'heure affichée reste celle du fichier reçu.
+    if (found.file_time !== meta.file_time) found = await get<Department>(path, "no-cache").catch(() => found);
     if (mine !== request) throw new Late();
-    Object.assign(source, { phase: "ready", live: true, fileTime: meta.file_time, stale: meta.stale, sample: meta.sample });
-    state.stations = found.stations;
-    state.now = Date.now();
+    Object.assign(source, { phase: "ready", fileTime: found.file_time, stale: meta.stale, sample: meta.sample, place: null });
+    Object.assign(state, { stations: found.stations, live: true, now: Date.now() });
     department = code;
-    if (state.fixed?.by === "hand") state.fixed = null;
+    if (state.fixed?.by === "hand") state.fixed = linked;
+    clearHand();
     choose();
     state.scale = 0;
-    render(failed);
+    render(spoken);
+    return true;
   } catch (error) {
-    if (error instanceof Late || mine !== request) return;
-    source.phase = "error";
+    if (error instanceof Late || mine !== request) return false;
+    // Département absent du fichier : réessayer n'y changerait rien.
+    if (error instanceof Unknown && code !== "26") return load("26", choose);
+    Object.assign(source, { phase: "error", place });
     // Rien à afficher, pas même l'exemple : place aux deux prix saisis à la main.
     if (!state.stations.length) state.fixed ??= { from: null, to: null, by: "hand" };
     render(true);
+    return false;
   }
 }
-let retry: () => Promise<void> = () => start();
+let retry: () => Promise<boolean> = () => start();
+const retryButton = () => document.querySelector<HTMLElement>('[data-action="retry"]');
 
 const best = () => {
   const from = state.stations.find((s) => s.id === state.from);
@@ -134,11 +196,19 @@ function chooseOrigin(id: string | null): void {
   setTown(state.stations.find((s) => s.id === id));
 }
 
-/** Toute action sur les stations quitte les prix du lien. */
+function clearHand(): void {
+  for (const input of Object.values(hand)) {
+    input.value = "";
+    complain(input, null);
+  }
+}
+/** Toute action sur les stations quitte les prix du lien, ou ceux saisis à la main. */
 function leaveLink(): void {
   shared = null;
-  state.fixed = null;
-  source.seenAt = source.notice = null;
+  linked = null;
+  state.fixed = state.stations.length ? null : { from: null, to: null, by: "hand" };
+  clearHand();
+  source.notice = null;
   if (location.hash.includes("f=")) history.replaceState(null, "", location.pathname);
 }
 
@@ -147,31 +217,28 @@ function useDefault(): void {
   if (!state.from) town = { postcode: "26000", key: "valence" };
 }
 
-async function start(): Promise<void> {
+async function start(): Promise<boolean> {
   const read = decode(location.hash);
   shared = read === "broken" ? null : read;
   source.notice = read === "broken" ? "broken" : null;
-  source.seenAt = null;
-  state.fixed = null;
+  state.fixed = linked = null;
   state.typed = {};
   state.scale = 0;
   if (!shared) return load("26", useDefault);
   const link = shared;
   Object.assign(state, { fuel: link.fuel, litres: link.litres, perKm: link.perKm, from: link.from, to: link.to });
   if (link.km !== null) state.typed[link.to] = link.km;
-  if (link.seen) {
-    state.fixed = { from: link.seen.from, to: link.seen.to, by: "link" };
-    source.seenAt = link.seen.at;
-  }
-  if (!state.stations.some((s) => s.id === link.from)) state.stations = [];
+  if (link.seen) state.fixed = linked = { ...link.seen, by: "link" };
+  if (!state.stations.some((s) => s.id === link.from)) Object.assign(state, { stations: [], live: false });
   writeSettings();
   return load(link.department!, () => {
     const from = state.stations.find((s) => s.id === link.from);
     const to = state.stations.find((s) => s.id === link.to);
     setTown(from);
     if (from && to) return;
-    if (link.seen) source.notice = "seenGone";
-    else if (from) state.to = best();
+    source.notice = link.seen ? "seenGone" : "replaced";
+    if (link.seen) return;
+    if (from) state.to = best();
     else useDefault();
   });
 }
@@ -186,9 +253,8 @@ function writeSettings(): void {
 cursor.addEventListener("input", () => {
   state.typed[view.typedKey(state)] = Math.round(Number(cursor.value) * 1000);
   complain(inputs.km, null);
-  render();
+  announce(renderTrip());
 });
-cursor.addEventListener("change", () => render(true));
 function resetKm(): void {
   delete state.typed[view.typedKey(state)];
   state.scale = 0;
@@ -221,12 +287,13 @@ for (const [name, message] of [["litres", t.badLitres], ["perKm", t.badCost]] as
   });
 }
 // Laissé vide, le champ reprend le minimum.
-inputs.km.addEventListener("blur", () => render());
+inputs.km.addEventListener("blur", () => renderTrip());
 for (const input of Object.values(hand)) {
   input.addEventListener("input", () => {
     const [from, to] = [hand.from, hand.to].map((field) => readNumber(field.value, LIMITS.price));
     complain(input, input.value && readNumber(input.value, LIMITS.price) === null ? t.badPrice : null);
-    state.fixed = from == null && to == null && state.stations.length ? null : { from: from ?? null, to: to ?? null, by: "hand" };
+    const none = from == null && to == null;
+    state.fixed = none && (linked || state.stations.length) ? linked : { from: from ?? null, to: to ?? null, by: "hand" };
     state.scale = 0;
     render(true);
   });
@@ -237,7 +304,11 @@ $("formulaire").addEventListener("submit", (event) => event.preventDefault());
 document.addEventListener("click", (event) => {
   const button = (event.target as Element).closest<HTMLElement>("[data-to],[data-action]");
   if (!button) return;
-  if (button.dataset.action === "retry") void retry();
+  if (button.dataset.action === "retry") {
+    // Le bouton disparaît pendant l'essai : le focus attend sur le verdict, puis revient au bouton si l'essai échoue.
+    $("verdict").focus({ preventScroll: true });
+    void retry().then((done) => { if (!done) retryButton()?.focus(); });
+  }
   if (button.dataset.action === "current") {
     const { from, to } = state;
     leaveLink();
@@ -278,7 +349,7 @@ $("depart").addEventListener("change", (event) => {
 
 const search = $<HTMLInputElement>("recherche");
 let found: Place[] = [];
-async function look(): Promise<void> {
+async function look(shown = 6): Promise<void> {
   const wanted = fold(search.value);
   const box = $("resultats");
   if (wanted.length < 2) {
@@ -292,7 +363,7 @@ async function look(): Promise<void> {
     try {
       places = await get<Place[]>("places");
     } catch {
-      $("recherche-etat").textContent = t.error;
+      $("recherche-etat").textContent = t.searchError;
       return;
     }
     return look();
@@ -302,13 +373,16 @@ async function look(): Promise<void> {
     const at = /^\d/.test(wanted) ? (key.startsWith(wanted) ? 0 : -1) : ` ${fold(place.city)}`.indexOf(` ${wanted}`);
     return { place, at, exact: fold(place.city) === wanted };
   }).filter((match) => match.at >= 0).sort((a, b) => Number(b.exact) - Number(a.exact) || a.at - b.at || b.place.stations - a.place.stations);
-  found = matches.slice(0, 6).map((match) => match.place);
+  found = matches.slice(0, shown).map((match) => match.place);
+  const left = matches.length - found.length;
   box.innerHTML = found.map((place, i) => `<li><button type="button" data-place="${i}"><b>${view.escape(place.postcode)}</b> <span class="town">${
-    view.escape(place.city)}</span> <small>${t.stations(place.stations)}</small></button></li>`).join("");
-  $("recherche-etat").textContent = matches.length ? t.results(matches.length) : t.noPlace;
+    view.escape(place.city)}</span> <small>${t.stations(place.stations)}</small></button></li>`).join("")
+    + (left > 0 ? `<li><button type="button" class="more" data-shown="${found.length}">${t.moreResults(Math.min(left, 12))}</button></li>` : "");
+  $("recherche-etat").textContent = left > 0 ? t.someResults(found.length, matches.length) : matches.length ? t.results(matches.length)
+    : /^9[78]/.test(wanted) ? t.overseas : t.noPlace;
 }
 function choosePlace(place: Place): void {
-  search.value = `${place.postcode} ${place.city}`;
+  const name = search.value = `${place.postcode} ${place.city}`;
   $("resultats").innerHTML = "";
   $("recherche-etat").textContent = "";
   leaveLink();
@@ -319,15 +393,20 @@ function choosePlace(place: Place): void {
     state.from = first?.id ?? null;
     state.to = best();
   };
-  void load(place.department, choose).then(() => $("depart").focus());
+  void load(place.department, choose, name).then((done) => (done ? $("depart") : retryButton())?.focus());
 }
 search.addEventListener("input", () => void look());
 search.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && found[0]) choosePlace(found[0]);
 });
 $("resultats").addEventListener("click", (event) => {
-  const button = (event.target as Element).closest<HTMLElement>("[data-place]");
-  if (button) choosePlace(found[Number(button.dataset.place)]!);
+  const button = (event.target as Element).closest<HTMLElement>("[data-place],[data-shown]");
+  if (button?.dataset.place) choosePlace(found[Number(button.dataset.place)]!);
+  else if (button) {
+    const before = Number(button.dataset.shown);
+    void look(before + 12);
+    $("resultats").querySelector<HTMLElement>(`[data-place="${before}"]`)?.focus();
+  }
 });
 $("changer").addEventListener("click", (event) => {
   event.preventDefault();
@@ -336,14 +415,18 @@ $("changer").addEventListener("click", (event) => {
 });
 
 // ------------------------------------------------------------------ lien
+const seen = (station: Station, price: number): SeenPrice => {
+  const { updated_at = null, outlier = false } = station.fuels[state.fuel];
+  return { price, updated_at, outlier, closure: station.closure };
+};
 function shareable(m: view.Model, prices: boolean): string | null {
-  if (!state.from || !state.to || !m.result || state.fixed?.by === "hand") return null;
-  if (!source.live && !shared) return null;
-  const at = source.seenAt ?? source.fileTime?.slice(0, 16);
+  if (!state.from || !state.to || state.fixed?.by === "hand") return null;
+  if (!state.live && !shared) return null;
+  const at = state.fixed?.at ?? source.fileTime?.slice(0, 16);
   const from = state.stations.find((s) => s.id === state.from);
   return encode({ from: state.from, to: state.to, fuel: state.fuel, litres: state.litres, perKm: state.perKm,
     km: state.typed[state.to] ?? null, department: from?.postcode.slice(0, 2) ?? shared?.department,
-    seen: prices && at && m.priceFrom !== null && m.priceTo !== null ? { from: m.priceFrom, to: m.priceTo, at } : null });
+    seen: prices && at && m.priceFrom !== null && m.priceTo !== null ? { from: seen(m.from!, m.priceFrom), to: seen(m.to!, m.priceTo), at } : null });
 }
 $("copier").addEventListener("click", async () => {
   const hash = shareable(view.model(state), true);

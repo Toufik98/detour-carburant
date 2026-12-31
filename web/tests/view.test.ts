@@ -12,7 +12,7 @@ const station = (id: string) => cases.stations.find((s) => s.id === id)!;
 const spaces = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
 const text = (html: string) => spaces(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 const by = (from: number, to: number, km: number | null, perKm: number): view.Model => view.model({
-  lang: "fr", fuel: "Gazole", litres: 40_000, perKm, now: Date.parse(cases.now), stations: [], from: null, to: null,
+  lang: "fr", fuel: "Gazole", litres: 40_000, perKm, now: Date.parse(cases.now), live: false, stations: [], from: null, to: null,
   typed: km === null ? {} : { "": km }, fixed: { from, to, by: "hand" }, scale: 0,
 });
 
@@ -42,13 +42,20 @@ test("saisie : virgule, point, bornes", () => {
 });
 
 test("D14, lien", () => {
-  const hash = "#f=26000013&t=26000014&c=Gazole&l=40&k=0.20&km=12&p=1898-1859&d=2026-12-31T11:40";
+  const hash = "#f=26000013&t=26000014&c=Gazole&l=40&k=0.20&km=12&p=1898-1859&d=2026-12-31T11:40&u=2026-12-31T08:59:36Z~2026-12-30T23:01:00Z";
   const shared = decode(hash);
   assert.ok(shared && shared !== "broken");
   assert.equal(encode(shared), hash);
   assert.equal(encode({ ...shared, km: null }), hash.replace("&km=12", ""));
+  // Date inconnue, prix hors norme, fermetures : le lien les garde sans l'API.
+  const states = { ...shared, seen: { ...shared.seen!, from: { price: 2900, updated_at: null, outlier: true, closure: null },
+    to: { price: 1968, updated_at: "2026-12-18T09:08:55Z", outlier: false, closure: { type: "temporary" as const, from: null, until: "2026-12-31T23:00:00Z" } } } };
+  assert.deepEqual(decode(encode(states)), states);
+  assert.match(encode(states), /&u=~2026-12-18T09:08:55Z&s=o~c2026-12-31T23:00:00Z$/);
+  assert.deepEqual((decode(hash.replace(/&u=.*/, "")) as typeof shared).seen!.from, { price: 1898, updated_at: null, outlier: false, closure: null });
   assert.equal(decode("#contenu"), null);
-  for (const bad of ["#f=26000013", hash.replace("l=40", "l=-4"), hash.replace("1898", "x"), hash.replace("Gazole", "Eau"), hash.replace("km=12", "km=NaN"), hash.replace("f=26000013", "f=<b>")])
+  for (const bad of ["#f=26000013", hash.replace("l=40", "l=-4"), hash.replace("1898", "x"), hash.replace("Gazole", "Eau"), hash.replace("km=12", "km=NaN"), hash.replace("f=26000013", "f=<b>"),
+    hash.replace("12-31T11:40", "19-39T29:59"), hash.replace("12-31T11:40", "02-31T11:40"), hash.replace("12-30T23:01:00Z", "13-30T23:01:00Z"), `${hash}&s=z~`])
     assert.equal(decode(bad), "broken", bad);
 });
 
@@ -56,20 +63,21 @@ test("D7 et D9, raisons en français et en anglais", () => {
   assert.equal(reason("closed", station("11100017"), "Gazole", "fr"), "Fermeture annoncée jusqu'au 1er janvier 2027");
   assert.equal(reason("closed", station("18350003"), "Gazole", "en"), "Closure announced until 4 January 2027");
   assert.equal(reason("shortage", station("10270009"), "SP95", "fr"), "Rupture signalée le 31 décembre");
+  assert.equal(reason("too_old", { ...station("26000013"), fuels: { ...station("26000013").fuels, Gazole: { status: "priced", price: 1.9, updated_at: null } } }, "Gazole", "fr"), "Date du prix inconnue, non classé");
   assert.equal(reason("not_sold", station("10270009"), "GPLc", "fr"), "Carburant non vendu ici");
 });
 
 test("un texte de la source n'est jamais du HTML", () => {
   const evil = { ...station("26000014"), address: '<img src=x onerror="alert(1)">', city: "<b>" };
-  const m = view.model({ lang: "fr", fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(cases.now), stations: [station("26000013"), evil], from: "26000013", to: "26000014", typed: {}, fixed: null, scale: 0 });
-  assert.doesNotMatch(view.totems(m) + view.list(m, [evil]) + view.origins(m.state, [evil]), /<img|<b>\s*<\/b>|city"><b>/);
+  const m = view.model({ lang: "fr", fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(cases.now), live: true, stations: [station("26000013"), evil], from: "26000013", to: "26000014", typed: {}, fixed: null, scale: 0 });
+  assert.doesNotMatch(view.totems(m) + view.listHead(m) + view.ways(m).join("") + view.listTail(m, [evil]) + view.origins(m.state, [evil]), /<img|<b>\s*<\/b>|city"><b>/);
   assert.doesNotMatch(home("fr", [station("26000013"), { ...evil, address: "</script><script>" }], cases.now), /<\/script><script>/);
 });
 
 test("la première réponse est dans le HTML", () => {
   const stations = [station("26000013"), station("26000014")];
   const fr = text(home("fr", stations, cases.now));
-  for (const part of ["Exemple aux prix du 31 décembre 2026 à 11:40", "Rentable sous 7,8 km de détour", "Économie 1,56 €", "Au mieux 0,38 €", "à 09:59"]) assert.ok(fr.includes(part), part);
+  for (const part of ["Exemple aux prix du 31 décembre 2026 à 11:40, heure de Paris", "Rentable sous 7,8 km de détour", "Économie 1,56 €", "Au mieux 0,38 €", "à 09:59"]) assert.ok(fr.includes(part), part);
   const en = text(home("en", stations, cases.now));
-  for (const part of ["Example with prices from 31 December 2026 at 11:40", "Worth it under 7.8 km of detour", "At best €0.38"]) assert.ok(en.includes(part), part);
+  for (const part of ["Example with prices from 31 December 2026 at 11:40, Paris time", "Worth it under 7.8 km of detour", "At best €0.38"]) assert.ok(en.includes(part), part);
 });

@@ -3,7 +3,8 @@ import {
   age, cheapest, compute, distanceKm, exclusion, type Exclusion, type Fuel, FUELS, RADIUS_KM, rank, recommended,
   type Result, type Row, type Station, thousandths, WARN_AGE,
 } from "./detour.ts";
-import { isZero, kilometres, type Lang, longMoment, money, plain, price, reason, shortMoment, TEXT } from "./text.ts";
+import type { Seen } from "./link.ts";
+import { capital, isZero, kilometres, type Lang, longMoment, lower, money, plain, price, reason, shortDate, shortMoment, TEXT } from "./text.ts";
 
 export interface State {
   lang: Lang;
@@ -11,21 +12,29 @@ export interface State {
   litres: number;
   perKm: number;
   now: number;
+  /** Faux tant que les stations sont celles de l'exemple : elles ne disent rien de l'état actuel. */
+  live: boolean;
   stations: Station[];
   from: string | null;
   to: string | null;
   /** Kilomètres saisis, par station. */
   typed: Record<string, number>;
   /** Prix du lien ouvert, ou saisis à la main quand l'API ne répond pas. */
-  fixed: { from: number | null; to: number | null; by: "link" | "hand" } | null;
+  fixed: (Seen & { by: "link" }) | { from: number | null; to: number | null; by: "hand" } | null;
   /** Échelle de la route, gardée pendant que le curseur bouge. */
   scale: number;
 }
 
+type Side = "from" | "to";
 export interface Model {
   state: State;
+  /** Stations telles qu'affichées : avec les prix du lien s'il en porte. */
   from: Station | null;
   to: Station | null;
+  /** Les mêmes dans le fichier actuel, s'il est chargé. */
+  current: Record<Side, Station | null>;
+  /** Station fermée ou sans carburant : aucun détour à conseiller. */
+  obstacle: { side: Side; text: string } | null;
   priceFrom: number | null;
   priceTo: number | null;
   /** Aller-retour à vol d'oiseau, en millièmes de kilomètre. */
@@ -50,25 +59,48 @@ export const typedKey = (state: State): string => (state.fixed?.by === "hand" ? 
 const livePrice = (station: Station | null, fuel: Fuel): number | null =>
   station?.fuels[fuel].status === "priced" ? thousandths(station.fuels[fuel].price!) : null;
 
+/** Station affichée : celle du fichier, avec le prix, la date et l'état portés par le lien. Le calcul et les avertissements suivent alors
+ * le même chemin que pour des prix actuels. Une fermeture connue du fichier actuel remplace celle du lien. */
+function shown(state: State, side: Side): Station | null {
+  const { fuel, fixed, live } = state;
+  const id = state[side];
+  if (fixed?.by === "hand" || !id) return null;
+  const known = state.stations.find((s) => s.id === id) ?? null;
+  if (!fixed) return known;
+  const { price: seen, updated_at, outlier, closure } = fixed[side];
+  const base = known ?? { id, postcode: "", city: "", address: "", lat: null, lon: null, motorway: false, fuels: {} as Station["fuels"] };
+  return { ...base, closure: live && known ? known.closure : closure, fuels: { ...base.fuels, [fuel]: { status: "priced", price: seen / 1000, updated_at, outlier } } };
+}
+
+function findObstacle(sides: Record<Side, (Station | null)[]>, { fuel, now, lang }: State): Model["obstacle"] {
+  for (const side of ["from", "to"] as const) for (const station of sides[side]) {
+    const why = station && exclusion(station, fuel, now);
+    if (why === "closed" || why === "shortage" || why === "not_sold" || (why === "unknown" && station === sides[side][0]))
+      return { side, text: lower(reason(why, station!, fuel, lang)) };
+  }
+  return null;
+}
+
 export function model(state: State): Model {
   const { fuel, litres, perKm, now, fixed } = state;
-  const byHand = fixed?.by === "hand";
-  const find = (id: string | null) => (byHand ? null : state.stations.find((s) => s.id === id) ?? null);
-  const from = find(state.from);
-  const to = find(state.to);
-  const priceFrom = fixed ? fixed.from : livePrice(from, fuel);
-  const priceTo = fixed ? fixed.to : livePrice(to, fuel);
+  const from = shown(state, "from");
+  const to = shown(state, "to");
+  const find = (id: string | null) => (state.live && fixed?.by !== "hand" ? state.stations.find((s) => s.id === id) ?? null : null);
+  const current = { from: find(state.from), to: find(state.to) };
+  const obstacle = findObstacle({ from: [from, current.from], to: [to, current.to] }, state);
+  const priceFrom = fixed?.by === "hand" ? fixed.from : livePrice(from, fuel);
+  const priceTo = fixed?.by === "hand" ? fixed.to : livePrice(to, fuel);
   const distance = from && to ? distanceKm(from, to) : null;
   const straight = distance === null ? null : thousandths(2 * distance);
   const own = state.typed[typedKey(state)];
   const km = own ?? straight;
-  const result = priceFrom === null || priceTo === null ? null : compute(litres, priceFrom, priceTo, km ?? 0, perKm);
-  const rows = from ? rank(state.stations, from, fuel, litres, perKm, now, state.typed) : [];
+  const result = priceFrom === null || priceTo === null || obstacle ? null : compute(litres, priceFrom, priceTo, km ?? 0, perKm);
+  const rows = current.from ? rank(state.stations, current.from, fuel, litres, perKm, now, state.typed) : [];
 
   const reach = Math.max(result?.threshold_km ?? 0, (straight ?? 0) / 1000) * 1.35 || 10;
   const wanted = Math.min(Math.max(reach, state.scale, (own ?? 0) / 1000), 5000);
   const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => wanted / s <= 7) ?? 1000;
-  return { state, from, to, priceFrom, priceTo, straight, km, typed: own !== undefined, result, rows,
+  return { state, from, to, current, obstacle, priceFrom, priceTo, straight, km, typed: own !== undefined, result, rows,
     best: recommended(rows), cheap: cheapest(rows), step, scale: Math.ceil(wanted / step - 1e-9) * step };
 }
 
@@ -112,8 +144,44 @@ const oldPrice = (station: Station, fuel: Fuel, now: number, lang: Lang): string
   return old > WARN_AGE ? TEXT[lang].oldPrice(Math.floor(old / 86_400_000)) : "";
 };
 
-function totem(m: Model, side: "from" | "to"): string {
-  const { lang, fuel, now, fixed } = m.state;
+/** Prix et date de déclaration, inséparables hors des totems. */
+const dated = (station: Station, { fuel, lang, now }: State): string => {
+  const state = station.fuels[fuel];
+  return TEXT[lang].priceOn(price(thousandths(state.price!), lang), state.updated_at ? shortDate(state.updated_at, lang, now) : null);
+};
+
+/** « 31 déc. » finit déjà par un point. */
+const sentences = (...parts: string[]): string => parts.map((part) => part.replace(/\.$/, "")).join(". ");
+
+/** Le fichier actuel ne dit plus la même chose que le lien : autre prix, autre date, ou plus de prix. */
+function moved(m: Model, side: Side): boolean {
+  const { fuel } = m.state;
+  const [seen, current] = [m[side], m.current[side]];
+  if (m.state.fixed?.by !== "link" || !seen || !current) return false;
+  const [then, today] = [seen.fuels[fuel], current.fuels[fuel]];
+  return livePrice(seen, fuel) !== livePrice(current, fuel) || (then.updated_at ? Date.parse(then.updated_at) : null) !== (today.updated_at ? Date.parse(today.updated_at) : null);
+}
+
+/** Tout ce qu'il faut savoir avant de croire ce prix : état de la station, âge, puis prix actuel s'il a bougé depuis le lien. */
+function notes(m: Model, side: Side, station: Station): string[] {
+  const { lang, fuel, now } = m.state;
+  const t = TEXT[lang];
+  const why = exclusion(station, fuel, now);
+  const found = why && why !== "motorway" && why !== "no_position" ? [reason(why, station, fuel, lang)] : [];
+  if (why !== "too_old") found.push(oldPrice(station, fuel, now, lang));
+  if (moved(m, side)) {
+    const current = m.current[side]!;
+    const state = current.fuels[fuel];
+    const refused = exclusion({ ...current, closure: null, motorway: false, lat: 0 }, fuel, now);
+    const moment = state.updated_at ? `, ${shortMoment(state.updated_at, lang, now)}` : "";
+    const why = refused && reason(refused, current, fuel, lang);
+    found.push(t.now(state.status === "priced" ? `${price(thousandths(state.price!), lang)}${moment}${why ? `. ${why}` : ""}` : lower(why!)));
+  }
+  return found.filter(Boolean);
+}
+
+function totem(m: Model, side: Side): string {
+  const { lang, fuel, now, fixed, live } = m.state;
   const t = TEXT[lang];
   const station = m[side];
   const value = side === "from" ? m.priceFrom : m.priceTo;
@@ -121,15 +189,14 @@ function totem(m: Model, side: "from" | "to"): string {
   const cheaper = m.priceFrom === null || value === null || value < m.priceFrom;
   const role = side === "from" ? t.from : cheaper ? t.to : t.toOther;
   let place = "";
+  if (station?.postcode) place = `<p class="address">${escape(station.address)}</p><p class="city">${escape(station.city)}</p>`;
+  else if (fixed?.by === "hand") place = `<p class="address">${t.yourPrice}</p>`;
+  else if (id) place = `<p class="city">${t.station(escape(id))}</p>${live ? `<p class="address">${t.gone}</p>` : ""}`;
   if (station) {
-    const why = exclusion(station, fuel, now);
-    const state = station.fuels[fuel];
-    const note = why && why !== "motorway" && why !== "no_position" ? reason(why, station, fuel, lang) : oldPrice(station, fuel, now, lang);
-    place = `<p class="address">${escape(station.address)}</p><p class="city">${escape(station.city)}</p>`
-      + (state.updated_at && !fixed ? `<p class="when"><time datetime="${state.updated_at}">${shortMoment(state.updated_at, lang)}</time></p>` : "")
-      + (note && !fixed ? `<p class="note">${note}</p>` : "");
-  } else if (fixed?.by === "hand") place = `<p class="address">${t.yourPrice}</p>`;
-  else if (id) place = `<p class="city">${t.station(escape(id))}</p>${m.state.stations.length ? `<p class="address">${t.gone}</p>` : ""}`;
+    const { updated_at } = station.fuels[fuel];
+    place += (updated_at ? `<p class="when"><time datetime="${updated_at}">${capital(shortMoment(updated_at, lang, now))}</time></p>` : "")
+      + notes(m, side, station).map((note) => `<p class="note">${note}</p>`).join("");
+  }
   return `<div class="totem totem-${side}"><p class="role">${role}</p>`
     + `<p class="price">${value === null ? `<span class="visually-hidden">${t.unavailable}</span><span aria-hidden="true">-,--<sup>-</sup></span>` : digits(value, lang)}</p>`
     + `<p class="fuel">${fuelLabel(fuel)} ${fuel}</p>${place}</div>`;
@@ -140,6 +207,7 @@ export function sign(m: Model): string {
   const t = TEXT[m.state.lang];
   const found = verdict(m);
   if (found) return found.text;
+  if (m.obstacle) return (m.obstacle.side === "from" ? t.startBlocked : t.noUse)(m.obstacle.text);
   if (m.state.fixed) return t.waitPrices;
   if (!m.state.stations.length) return t.waiting;
   if (m.priceFrom === null) return t.noOrigin;
@@ -176,7 +244,7 @@ export function aside(m: Model): string {
   const { lang, fixed, to } = m.state;
   const t = TEXT[lang];
   const [top] = m.rows;
-  if (fixed || !top || !m.result) return "";
+  if (fixed || !top) return "";
   if (!m.best) return `<p>${t.noneWorth}</p>`;
   const go = (id: string, label: string) => ` <button type="button" class="link" data-to="${id}">${label}</button>`;
   if (to !== top.id) {
@@ -196,9 +264,12 @@ export function road(m: Model): string {
   const limit = !m.result ? 0 : m.result.threshold_case === "no_threshold" ? m.scale : m.result.threshold_km ?? 0;
   const share = limit / m.scale;
   const marks = Array.from({ length: Math.round(m.scale / m.step) + 1 }, (_, i) => i * m.step);
+  // Trajet gratuit : aucun kilomètre ne fait perdre, le vert va jusqu'au bord.
+  const free = m.result?.threshold_case === "no_threshold";
   const zones = m.result
     ? `<rect class="zone-gain" x="-40" y="64" width="40" height="48"${share > 0 ? "" : ' visibility="hidden"'}/><rect class="zone-gain" x="0" y="64" width="${at(limit)}" height="48"/>`
-      + `<svg x="${at(limit)}" y="64" width="100%" height="48"><rect class="zone-loss" width="100%" height="48"/><rect fill="url(#hachures)" width="100%" height="48"/></svg>`
+      + `<svg x="${at(limit)}" y="64" width="100%" height="48">${free ? '<rect class="zone-gain" width="100%" height="48"/>'
+        : '<rect class="zone-loss" width="100%" height="48"/><rect fill="url(#hachures)" width="100%" height="48"/>'}</svg>`
       + (share <= 0 ? '<rect class="zone-loss" x="-40" y="64" width="40" height="48"/>' : "")
     : "";
   const words = m.result
@@ -233,7 +304,7 @@ export function spoken(m: Model): string {
 export function table(m: Model): string {
   const { lang, litres, perKm } = m.state;
   const t = TEXT[lang];
-  if (m.priceFrom === null || m.priceTo === null) return "";
+  if (!m.result || m.priceFrom === null || m.priceTo === null) return "";
   const lines = Array.from({ length: Math.round(m.scale / m.step) + 1 }, (_, i) => i * m.step * 1000);
   if (m.km !== null && !lines.includes(m.km)) lines.push(m.km);
   return `<table><thead><tr><th scope="col">${t.tableKm}</th><th scope="col">${t.tableCost}</th><th scope="col">${t.tableBalance}</th></tr></thead><tbody>${
@@ -257,83 +328,97 @@ export function origins(state: State, here: Station[]): string {
   return (chosen ? "" : `<option value="" selected disabled>${TEXT[lang].chooseStation}</option>`)
     + here.map((s) => {
       const why = exclusion(s, fuel, now);
-      const value = usable(s) ? price(thousandths(s.fuels[fuel].price!), lang) : reason(why!, s, fuel, lang);
+      const value = !usable(s) ? reason(why!, s, fuel, lang) : why === "outlier" || why === "too_old" ? sentences(dated(s, state), reason(why, s, fuel, lang)) : dated(s, state);
       return `<option value="${s.id}"${s.id === state.from ? " selected" : ""}${usable(s) ? "" : " disabled"}>${escape(s.address)} : ${value}</option>`;
     }).join("");
 }
 
-function row(m: Model, item: Row, position: number): string {
+function row(m: Model, item: Row, position: number, station: Station): string {
   const { lang, fuel, now, to } = m.state;
   const t = TEXT[lang];
-  const station = m.state.stations.find((s) => s.id === item.id)!;
   const tone = isZero(item.balance) ? "even" : item.balance > 0 ? "gain" : "loss";
   const warning = oldPrice(station, fuel, now, lang);
-  return `<li><button type="button" class="way" data-to="${item.id}" aria-pressed="${item.id === to}">`
+  return `<button type="button" class="way" data-to="${item.id}" aria-pressed="${item.id === to}">`
     + `<span class="rank">${position}</span>`
     + `<span class="where"><b class="town">${escape(station.city)}</b> <span>${escape(station.address)}</span></span>`
     + `<span class="amount ${tone}">${money(item.balance, lang, true)} ${item.typed ? "" : `<small>${t.atBest.toLowerCase()}</small>`}</span>`
-    + `<span class="facts"><b>${price(item.price, lang)}</b> ${item.typed ? t.typedKm(kilometres(item.km, lang, true)) : t.minimumKm(kilometres(item.km, lang))}`
+    + `<span class="facts"><b>${dated(station, m.state)}</b> ${item.typed ? t.typedKm(kilometres(item.km, lang, true)) : t.minimumKm(kilometres(item.km, lang))}`
     + `${item.id === m.cheap?.id ? ` <span class="tag">${t.cheapest}</span>` : ""}</span>`
-    + `${warning ? `<span class="warning">${warning}</span>` : ""}</button></li>`;
+    + `${warning ? `<span class="warning">${warning}</span>` : ""}</button>`;
 }
 
-const LONG = 7;
-export function list(m: Model, here: Station[]): string {
-  const { lang, fuel, now, stations, fixed } = m.state;
+/** Lignes visibles d'emblée ; les suivantes attendent dans un volet. */
+export const LONG = 7;
+/** Une ligne par station classée, avec son identifiant : l'écran ne remplace que celles qui changent. */
+export function ways(m: Model, first = 0, end = Infinity): [id: string, html: string][] {
+  const wanted = m.rows.slice(first, end);
+  const ids = new Set(wanted.map((item) => item.id));
+  const stations = new Map(m.state.stations.filter((s) => ids.has(s.id)).map((s) => [s.id, s]));
+  return wanted.map((item, i) => [item.id, row(m, item, first + i + 1, stations.get(item.id)!)]);
+}
+
+/** Au-dessus des lignes : ce qui empêche de classer, ou de recommander. */
+export function listHead(m: Model): string {
+  const { lang, fuel, stations, fixed } = m.state;
   const t = TEXT[lang];
-  if (!stations.length) return `<p class="empty">${t.noList}</p>`;
-  const apart = (found: [Station, Exclusion][]) => {
-    const shown = found.filter(([, why]) => why !== "not_sold");
-    const hidden = found.length - shown.length;
-    return (shown.length ? `<details id="non-classees"${shown.length <= 5 ? " open" : ""}><summary>${t.excluded(shown.length)}</summary><ul class="apart">${
-      shown.map(([s, why]) => {
-        const state = s.fuels[fuel];
-        return `<li><b class="town">${escape(s.city)}</b> ${escape(s.address)} <span>${state.status === "priced" ? `${price(thousandths(state.price!), lang)}. ` : ""}${reason(why, s, fuel, lang)}</span></li>`;
-      }).join("")}</ul></details>` : "") + (hidden ? `<p class="count">${t.notSold(hidden)}</p>` : "");
-  };
-  const excluded = (among: Station[]) => among.flatMap((s): [Station, Exclusion][] => {
+  const empty = (text: string) => `<p class="empty">${text}</p>`;
+  if (!stations.length) return empty(t.noList);
+  if (livePrice(m.current.from, fuel) === null) return empty(t.noOrigin);
+  if (m.current.from!.lat === null) return empty(t.noOriginPosition);
+  return (fixed ? `<p class="count">${t.currentPrices}</p>` : "") + (m.rows.length ? m.best ? "" : empty(t.noneWorth) : empty(t.noNeighbour));
+}
+
+/** Sous les lignes : stations écartées avec leur raison, puis comptes. Ne dépend pas des kilomètres saisis. */
+export function listTail(m: Model, here: Station[]): string {
+  const { lang, fuel, now, stations } = m.state;
+  const t = TEXT[lang];
+  const from = m.current.from;
+  const priceFrom = livePrice(from, fuel);
+  if (from && priceFrom !== null && from.lat === null) return "";
+  const near = priceFrom === null ? here : stations.filter((s) => s.id !== from!.id && (distanceKm(from!, s) ?? Infinity) <= RADIUS_KM);
+  const apart = near.flatMap((s): [Station, Exclusion][] => {
     const why = exclusion(s, fuel, now);
     return why ? [[s, why]] : [];
   });
-  const priceFrom = livePrice(m.from, fuel);
-  if (!m.from || priceFrom === null) return `<p class="empty">${t.noOrigin}</p>${apart(excluded(here))}`;
-  if (m.from.lat === null) return `<p class="empty">${t.noOriginPosition}</p>`;
-  const near = stations.filter((s) => s.id !== m.from!.id && (distanceKm(m.from!, s) ?? Infinity) <= RADIUS_KM);
-  const pricier = near.filter((s) => !exclusion(s, fuel, now) && livePrice(s, fuel)! >= priceFrom).length;
-  const items = m.rows.map((item, i) => row(m, item, i + 1));
-  return (fixed ? `<p class="count">${t.currentPrices}</p>` : "")
-    + (items.length ? "" : `<p class="empty">${t.noNeighbour}</p>`)
-    + (items.length && !m.best ? `<p class="empty">${t.noneWorth}</p>` : "")
-    + (items.length ? `<ol class="ways">${items.slice(0, LONG).join("")}</ol>` : "")
-    + (items.length > LONG ? `<details id="suite"><summary>${t.others(items.length - LONG)}</summary><ol class="ways" start="${LONG + 1}">${items.slice(LONG).join("")}</ol></details>` : "")
-    + apart(excluded(near)) + (pricier ? `<p class="count">${t.pricier(pricier)}</p>` : "");
+  const named = apart.filter(([, why]) => why !== "not_sold");
+  const pricier = priceFrom === null ? 0 : near.filter((s) => !exclusion(s, fuel, now) && livePrice(s, fuel)! >= priceFrom).length;
+  return (named.length ? `<details id="non-classees"${named.length <= 5 ? " open" : ""}><summary>${t.excluded(named.length)}</summary><ul class="apart">${
+    named.map(([s, why]) => `<li><b class="town">${escape(s.city)}</b> ${escape(s.address)} <span>${s.fuels[fuel].status === "priced" ? sentences(dated(s, m.state), reason(why, s, fuel, lang)) : reason(why, s, fuel, lang)}</span></li>`).join("")
+  }</ul></details>` : "") + (apart.length > named.length ? `<p class="count">${t.notSold(apart.length - named.length)}</p>` : "")
+    + (pricier ? `<p class="count">${t.pricier(pricier)}</p>` : "");
 }
 
 // ------------------------------------------------------------------ état des données
 export type Phase = "example" | "loading" | "ready" | "error";
 export interface Source {
   phase: Phase;
-  /** Faux tant que les stations affichées sont celles de l'exemple. */
-  live: boolean;
+  /** Heure du fichier dont viennent les stations affichées. */
   fileTime: string | null;
   stale: boolean;
   sample: boolean;
-  /** Heure des prix d'un lien ouvert. */
-  seenAt: string | null;
-  notice: "seenGone" | "broken" | null;
+  /** Commune demandée, pour dire ce qui manque en cas de panne. */
+  place: string | null;
+  notice: "seenGone" | "replaced" | "broken" | null;
 }
 
-export function status(source: Source, lang: Lang): string {
+export function status(source: Source, m: Model): string {
+  const { lang, live, fixed } = m.state;
   const t = TEXT[lang];
   const button = (action: string, label: string) => ` <button type="button" class="link" data-action="${action}">${label}</button>`;
-  const moment = source.seenAt ?? source.fileTime;
-  let text = moment ? (source.live || source.seenAt ? t.prices : t.example)(longMoment(moment, lang)) : "";
+  let text = "";
+  // Des prix saisis à la main n'ont pas d'heure de fichier.
+  if (fixed?.by === "link") text = t.shared(longMoment(fixed.at, lang));
+  else if (!fixed && source.fileTime) text = (live ? t.prices : t.example)(longMoment(source.fileTime, lang));
   if (source.phase === "loading") text += ` ${t.loading}`;
-  if (source.live && !source.seenAt) {
+  if (live && !fixed) {
     if (source.stale) text = `<strong>${text} ${t.late}</strong>`;
     if (source.sample) text += ` ${t.sample}`;
   }
-  if (source.phase === "ready" && source.seenAt) text += button("current", t.useCurrent);
-  if (source.phase === "error") text = `<strong>${t.error}</strong>${button("retry", t.retry)} ${text}`;
+  if (source.phase === "ready" && fixed?.by === "link") {
+    if (moved(m, "from") || moved(m, "to")) text += ` <strong>${t.changed}</strong>`;
+    else if (m.current.from && m.current.to) text += ` ${t.unchanged}`;
+    text += button("current", t.useCurrent);
+  }
+  if (source.phase === "error") text = `<strong>${t.error(source.place && escape(source.place))}</strong>${button("retry", t.retry)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
   return text + (source.notice ? ` <span class="notice">${t[source.notice]}</span>` : "");
 }

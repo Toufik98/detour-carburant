@@ -58,16 +58,16 @@ const field = (id: string, label: string, value: string, unit: string, extra = "
 export function home(lang: Lang, stations: Station[], now: string): string {
   const fr = lang === "fr";
   const t = TEXT[lang];
-  const state: view.State = { lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(now), stations, from: stations[0]!.id, to: stations[1]!.id, typed: {}, fixed: null, scale: 0 };
+  const state: view.State = { lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(now), live: false, stations, from: stations[0]!.id, to: stations[1]!.id, typed: {}, fixed: null, scale: 0 };
   const m = view.model(state);
-  const source: view.Source = { phase: "example", live: false, fileTime: now, stale: false, sample: false, seenAt: null, notice: null };
+  const source: view.Source = { phase: "example", fileTime: now, stale: false, sample: false, place: null, notice: null };
   const km = (m.km! / 1000).toFixed(1);
   const body = `<noscript><p class="noscript">${fr
     ? "Sans JavaScript, cette page montre un exemple daté. Le calcul : litres × écart de prix, moins kilomètres × coût au kilomètre."
     : "Without JavaScript, this page shows a dated example. The sum: litres × price gap, minus kilometres × cost per kilometre."}</p></noscript>
 <div class="layout">
 <section id="reponse" class="answer" aria-label="${fr ? "Réponse" : "Answer"}">
-<p id="etat" class="status" role="status">${view.status(source, lang)}</p>
+<p id="etat" class="status" role="status">${view.status(source, m)}</p>
 <fieldset id="manuel" class="manual" disabled hidden><legend>${fr ? "Deux prix à la main" : "Two prices by hand"}</legend>
 ${field("prix-depart", fr ? "Prix au départ" : "Starting price", "", "€/L")}${field("prix-destination", fr ? "Prix à destination" : "Destination price", "", "€/L")}</fieldset>
 <div id="totems" class="totems">${view.totems(m)}</div>
@@ -98,7 +98,8 @@ ${field("cout", fr ? "Coût au kilomètre (hypothèse à ajuster)" : "Cost per k
 <fieldset disabled><legend>${fr ? "Carburant" : "Fuel"}</legend><div id="carburants" class="fuels">${view.fuels(state)}</div></fieldset>
 <fieldset disabled><div class="field"><label for="depart">${fr ? "Station de départ" : "Starting station"}</label><select id="depart">${view.origins(state, [stations[0]!])}</select></div></fieldset>
 <h3>${fr ? "Où aller, du meilleur solde au moins bon" : "Where to go, best balance first"}</h3>
-<div id="liste"><p class="empty">${t.noList}</p></div>
+<div id="liste"><div id="liste-avant"><p class="empty">${t.noList}</p></div><ol id="mieux" class="ways"></ol>
+<details id="suite" hidden><summary id="suite-titre"></summary><ol id="reste" class="ways" start="${view.LONG + 1}"></ol></details><div id="liste-suite"></div></div>
 <p><a id="csv" class="link" href="${BASE}api/v1/departments/26/stations.csv" download>${fr ? "Télécharger le CSV" : "Download CSV"}</a> <span class="hint">${fr ? "Tous les prix du département." : "Every price in the department."}</span></p>
 </section>
 ${elsewhere(lang)}
@@ -107,7 +108,7 @@ ${elsewhere(lang)}
   return shell(lang, "home", t.title, fr
     ? "Cette station est moins chère : jusqu'à combien de kilomètres de détour y gagnez-vous vraiment ?"
     : "This station is cheaper: how many kilometres of detour before you lose money?", body,
-  `<script type="module" src="${BASE}app/app.js"></script>\n${["detour", "link", "text", "view"].map((name) => `<link rel="modulepreload" href="${BASE}app/${name}.js">\n`).join("")}`);
+  `<script src="${BASE}lien.js"></script>\n<script type="module" src="${BASE}app/app.js"></script>\n${["detour", "link", "text", "view"].map((name) => `<link rel="modulepreload" href="${BASE}app/${name}.js">\n`).join("")}`);
 }
 
 function elsewhere(lang: Lang): string {
@@ -164,12 +165,13 @@ export function method(lang: Lang, stations: Station[], now: string): string {
 <p>Les prix sont déclarés par les stations et publiés par la DGCCRF dans <a href="${feed}">deux fichiers ouverts</a>, sous Licence Ouverte v2.0. Le site les vérifie chaque heure et le signale après deux heures sans succès. Prix et ruptures viennent du flux instantané, fermetures du flux quotidien. Toutes les heures sont celles de Paris.</p>
 <ul><li>Une fermeture compte si elle a commencé et si sa fin est postérieure à maintenant. La source ne dit pas si une fin à minuit inclut ce jour.</li>
 <li>Une rupture n'est présentée comme en cours que si elle date de 30 jours au plus. Une rupture « définitive » veut dire que le carburant n'est pas vendu.</li>
+<li>Le flux ne contient aucune station d'outre-mer.</li>
 <li>Les enseignes sont absentes de la source : la station est décrite par son adresse, comme elle l'a déclarée.</li>
 <li>Un prix déclaré n'est pas vérifié. Celui de la pompe fait foi.</li></ul>
 <h2>« Et ailleurs ? »</h2>
 <p>Ces constats sont figés au ${longMoment(now, lang)}. Ils portent sur le Gazole, hors autoroute, avec des prix de 7 jours au plus. Une seule matinée, un 31 décembre : les fêtes ont pu vieillir les prix.</p>
 <h2>Votre vie privée</h2>
-<p>Le calcul se fait dans votre navigateur. Le serveur reçoit seulement le numéro du département consulté, jamais la station, les litres ou les kilomètres. Le lien partagé les écrit après « # », une partie que le navigateur n'envoie pas. Ni compte, ni cookie, ni mesure d'audience.</p>` : `
+<p>Le calcul se fait dans votre navigateur. Le serveur reçoit seulement le numéro du département consulté, jamais la station, les litres ou les kilomètres. Le lien partagé les écrit après « # », une partie que le navigateur n'envoie pas. Il garde aussi les prix vus, chacun avec sa date de déclaration, et l'heure du fichier d'où ils viennent. Ni compte, ni cookie, ni mesure d'audience.</p>` : `
 <h2>The sum</h2>
 <p class="formula">balance = litres × price gap − extra kilometres × cost per kilometre</p>
 <p class="formula">threshold = litres × price gap ÷ cost per kilometre</p>
@@ -188,12 +190,13 @@ export function method(lang: Lang, stations: Station[], now: string): string {
 <p>Prices are reported by the stations and published by the DGCCRF, the French consumer protection authority, in <a href="${feed}">two open files</a> under the Open Licence v2.0. The site checks them every hour and says so after two hours without success. Prices and shortages come from the live feed, closures from the daily one. All times are Paris time.</p>
 <ul><li>A closure counts if it has started and ends later than now. The source does not say whether an end at midnight includes that day.</li>
 <li>A shortage is shown as current only if it is 30 days old or less. A “permanent” shortage means the fuel is not sold there.</li>
+<li>The feed has no stations in the French overseas territories.</li>
 <li>The source has no brand names: a station is described by its address, as it was reported.</li>
 <li>Reported prices are not verified. The price at the pump is the one that counts.</li></ul>
 <h2>“What about elsewhere?”</h2>
 <p>These findings are frozen at ${longMoment(now, lang)}, Paris time. They cover Gazole, off the motorway, with prices 7 days old or less. A single morning, on 31 December: the holidays may have made prices older.</p>
 <h2>Your privacy</h2>
-<p>The sum runs in your browser. The server only receives the number of the department you look at, never the station, the litres or the kilometres. A shared link puts them after “#”, a part the browser does not send. No account, no cookie, no analytics.</p>`}
+<p>The sum runs in your browser. The server only receives the number of the department you look at, never the station, the litres or the kilometres. A shared link puts them after “#”, a part the browser does not send. It also keeps the prices you saw, each with the date it was reported, and the time of the file they came from. No account, no cookie, no analytics.</p>`}
 </article>`;
   return shell(lang, "method", `${title} · ${TEXT[lang].title}`, fr ? "Formule, sources, exclusions et limites du calcul de détour." : "Formula, sources, exclusions and limits of the detour calculation.", body);
 }
