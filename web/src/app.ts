@@ -20,7 +20,7 @@ const state: view.State = {
   lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(example.now), live: false, stations: example.stations,
   from: example.stations[0]!.id, to: example.stations[1]!.id, typed: {}, fixed: null, scale: 0,
 };
-const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null };
+const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null, cleared: false };
 let department = "26";
 /** Commune affichée dans la liste des départs. */
 let town: { postcode: string; key: string } | null = null;
@@ -93,6 +93,8 @@ function announce(text: string): void {
 
 const figures = document.querySelector<HTMLDetailsElement>(".figures")!;
 const more = $<HTMLDetailsElement>("suite");
+/** Trajet dont les kilomètres sont dans le champ. */
+let shownPair = "";
 /** Ce qui dépend des kilomètres. Un volet fermé attend d'être ouvert pour être écrit ; opening est celui qui va s'ouvrir. */
 function renderTrip(opening?: HTMLDetailsElement): view.Model {
   const open = (details: HTMLDetailsElement) => details.open || details === opening;
@@ -120,15 +122,32 @@ function renderTrip(opening?: HTMLDetailsElement): view.Model {
   cursor.disabled = inputs.km.disabled = !m.result;
   cursor.classList.toggle("typed", m.typed);
   cursor.setAttribute("aria-valuetext", view.spoken(m));
-  if (document.activeElement !== inputs.km && inputs.km.getAttribute("aria-invalid") !== "true") inputs.km.value = m.km === null ? "" : m.typed ? plain(m.km, lang) : plain(m.km, lang, 1, 1);
+  // Un autre trajet reprend le champ, même occupé ou mal rempli.
+  const changed = shownPair !== (shownPair = view.pairKey(state));
+  if (changed) complain(inputs.km, null);
+  if (changed || (document.activeElement !== inputs.km && inputs.km.getAttribute("aria-invalid") !== "true")) inputs.km.value = m.km === null ? "" : m.typed ? plain(m.km, lang) : plain(m.km, lang, 1, 1);
   $("minimum").hidden = !m.typed || m.straight === null;
   $("copier").hidden = m.priceFrom === null || m.priceTo === null || !shareable(m, true);
   $<HTMLAnchorElement>("langue").hash = shareable(m, state.fixed?.by === "link") ?? "";
   return m;
 }
 
+/** Vrai tant que l'effacement des kilomètres n'a pas été annoncé. */
+let unsaid = false;
+/** Une distance saisie appartient à un départ et à une arrivée : dès que l'un des deux change, par quelque chemin que ce soit, elle est effacée.
+ * Des prix saisis à la main cachent le trajet du lien sans le changer. */
+function forgetKm(): void {
+  const kept = [view.pairKey(state), view.pairKey({ ...state, fixed: null })];
+  for (const key of Object.keys(state.typed)) {
+    if (kept.includes(key)) continue;
+    delete state.typed[key];
+    source.cleared = unsaid = true;
+  }
+}
+
 /** Tout l'écran, après un changement de prix, de station ou de réglage. */
 function render(spoken = false): void {
+  forgetKm();
   const m = renderTrip();
   swap("etat", view.status(source, m));
   swap("totems", view.totems(m));
@@ -139,7 +158,10 @@ function render(spoken = false): void {
   if (source.phase !== "loading") delete document.documentElement.dataset.link;
   $("manuel").hidden = source.phase !== "error";
   $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
-  if (spoken) announce(view.announced(source, m));
+  if (spoken || (unsaid && source.phase !== "loading")) {
+    unsaid = false;
+    announce(view.announced(source, m));
+  }
 }
 for (const details of [figures, more]) {
   // Écrit dès le clic : « toggle » n'arrive qu'après l'ouverture, qui montrerait un volet vide. Il reste utile aux autres façons d'ouvrir.
@@ -211,7 +233,7 @@ const valid = (station: Station | undefined): station is Station => station !== 
 function goToBest(): void {
   const from = find(state.from);
   aimed = false;
-  state.to = valid(from) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, state.typed)[0]?.id ?? null : null;
+  state.to = valid(from) ? rank(state.stations, from, state.fuel, state.litres, state.perKm, state.now, view.rankKm(state))[0]?.id ?? null : null;
 }
 function setTown(station: Station | undefined): void {
   if (station) town = { postcode: station.postcode, key: fold(station.city) };
@@ -219,6 +241,8 @@ function setTown(station: Station | undefined): void {
 const chosen = () => (aimed ? find(state.to) : undefined);
 /** Arrivée à garder si le départ change : celle choisie alors que le départ n'avait pas de prix valable. */
 const waiting = () => (valid(find(state.from)) ? undefined : chosen());
+const named = (s: Station) => `${view.escape(s.address)}, <span class="town">${view.escape(s.city)}</span>`;
+const say = (sentence: string) => { source.notice = source.notice ? `${source.notice} ${sentence}` : sentence; };
 /** Garde l'arrivée choisie si son prix est valable et, quand le départ a changé, si elle est dans les 10 km du classement.
  * Sinon la mieux classée la remplace, et la page le dit. */
 function goTo(kept: Station | undefined, before: string | null): void {
@@ -230,12 +254,9 @@ function goTo(kept: Station | undefined, before: string | null): void {
   if (valid(to) && !far) {
     aimed = true;
     state.to = to.id;
-    // Les kilomètres saisis valaient pour l'autre départ.
-    if (moved) delete state.typed[to.id];
     return;
   }
-  const lost = t.lost(`${view.escape(kept.address)}, <span class="town">${view.escape(kept.city)}</span>`, to && !valid(to) ? t.noValidPrice : t.tooFar, state.to !== null);
-  source.notice = source.notice ? `${source.notice} ${lost}` : lost;
+  say(t.lost(named(kept), to && !valid(to) ? t.noValidPrice : t.tooFar, state.to !== null));
 }
 /** Départ choisi par le visiteur. */
 function chooseOrigin(id: string): void {
@@ -256,6 +277,7 @@ function propose(kept?: Station, before = state.from): void {
     const km = found && Math.min(...inside.map((s) => distanceKm(s, found) ?? Infinity));
     source.notice ??= found ? t.elsewhere(name(inside[0]), name(found), t.crow(kilometres(thousandths(km!), lang))) : t.nowhere(name(inside[0]));
   }
+  if (kept && found?.id === kept.id && before !== kept.id) say(t.nowStart(named(kept)));
   goTo(kept, before);
 }
 
@@ -272,6 +294,7 @@ function leaveLink(): void {
   state.fixed = state.stations.length ? null : { from: null, to: null, by: "hand" };
   clearHand();
   source.notice = null;
+  source.cleared = false;
   if (!state.live) state.now = Date.parse(example.now);
   if (location.hash.includes("f=")) history.replaceState(null, "", location.pathname);
 }
@@ -286,15 +309,19 @@ async function start(): Promise<boolean> {
   const read = decode(location.hash);
   shared = read === "broken" ? null : read;
   source.notice = read === "broken" ? t.broken : null;
+  source.cleared = false;
+  const left = Object.keys(state.typed);
   state.fixed = linked = null;
-  state.typed = {};
   state.scale = 0;
   if (!state.live) state.now = Date.parse(example.now);
   if (!shared) return load("26", useDefault);
   const link = shared;
   Object.assign(state, { fuel: link.fuel, litres: link.litres, perKm: link.perKm, from: link.from, to: link.to });
   aimed = true;
-  if (link.km !== null) state.typed[link.to] = link.km;
+  // Le lien dit tout de son trajet : ses kilomètres, ou aucun.
+  const key = view.pairKey(state);
+  state.typed = link.km === null ? {} : { [key]: link.km };
+  if (left.some((old) => old !== key)) source.cleared = unsaid = true;
   if (link.seen) {
     state.fixed = linked = { ...link.seen, by: "link" };
     // L'âge des prix du lien se compte d'aujourd'hui, même sans l'API ; seul l'exemple se lit à sa date.
@@ -322,13 +349,19 @@ function writeSettings(): void {
 }
 
 // ------------------------------------------------------------------ réglages
+function typeKm(value: number): void {
+  state.typed[view.pairKey(state)] = value;
+  if (!source.cleared) return;
+  source.cleared = false;
+  swap("etat", view.status(source, view.model(state)));
+}
 cursor.addEventListener("input", () => {
-  state.typed[view.typedKey(state)] = Math.round(Number(cursor.value) * 1000);
+  typeKm(Math.round(Number(cursor.value) * 1000));
   complain(inputs.km, null);
   announce(view.spoken(renderTrip()));
 });
 function resetKm(): void {
-  delete state.typed[view.typedKey(state)];
+  delete state.typed[view.pairKey(state)];
   state.scale = 0;
   complain(inputs.km, null);
 }
@@ -338,7 +371,7 @@ inputs.km.addEventListener("input", () => {
   else {
     complain(inputs.km, value === null ? t.badKm : null);
     if (value === null) return;
-    state.typed[view.typedKey(state)] = value;
+    typeKm(value);
     state.scale = 0;
   }
   render(true);
@@ -510,7 +543,7 @@ function shareable(m: view.Model, prices: boolean): string | null {
   const at = state.fixed?.at ?? source.fileTime?.slice(0, 16);
   const from = state.stations.find((s) => s.id === state.from);
   return encode({ from: state.from, to: state.to, fuel: state.fuel, litres: state.litres, perKm: state.perKm,
-    km: state.typed[state.to] ?? null, department: from?.postcode.slice(0, 2) ?? shared?.department,
+    km: state.typed[view.pairKey(state)] ?? null, department: from?.postcode.slice(0, 2) ?? shared?.department,
     seen: prices && at && m.priceFrom !== null && m.priceTo !== null ? { from: seen(m.from!, m.priceFrom), to: seen(m.to!, m.priceTo), at } : null });
 }
 $("copier").addEventListener("click", async () => {

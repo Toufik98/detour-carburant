@@ -17,7 +17,7 @@ export interface State {
   stations: Station[];
   from: string | null;
   to: string | null;
-  /** Kilomètres saisis, par station. */
+  /** Kilomètres saisis, sous la clé du trajet pour lequel ils valent : voir pairKey. */
   typed: Record<string, number>;
   /** Prix du lien ouvert, ou saisis à la main quand l'API ne répond pas. */
   fixed: (Seen & { by: "link" }) | { from: number | null; to: number | null; by: "hand" } | null;
@@ -55,8 +55,20 @@ export interface Model {
 export const escape = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** Clé des kilomètres saisis : la destination, ou les prix saisis à la main. */
-export const typedKey = (state: State): string => (state.fixed?.by === "hand" ? "" : state.to ?? "");
+/** Trajet affiché : son départ et son arrivée, ou rien pour des prix saisis à la main. Une distance saisie ne vaut que pour lui. */
+export const pairKey = ({ fixed, from, to }: Pick<State, "fixed" | "from" | "to">): string => (fixed?.by === "hand" ? "" : `${from}>${to}`);
+
+/** Plus court que le vol d'oiseau, à l'arrondi affiché près : possible seulement si la station est déjà sur le trajet. */
+const tooShort = (km: number, straight: number | null): boolean => straight !== null && km < Math.min(straight, Math.round(straight / 100) * 100);
+
+/** Kilomètres saisis qui comptent dans le classement : ceux du trajet affiché, sauf s'ils sont plus courts que le vol d'oiseau. */
+export function rankKm(state: State): Record<string, number> {
+  const km = state.typed[`${state.from}>${state.to}`];
+  const [from, to] = [state.from, state.to].map((id) => state.stations.find((s) => s.id === id));
+  if (km === undefined || !from || !to) return {};
+  const distance = distanceKm(from, to);
+  return tooShort(km, distance === null ? null : thousandths(2 * distance)) ? {} : { [to.id]: km };
+}
 
 const livePrice = (station: Station | null, fuel: Fuel): number | null =>
   station?.fuels[fuel].status === "priced" ? thousandths(station.fuels[fuel].price!) : null;
@@ -103,11 +115,11 @@ export function model(state: State): Model {
   const priceTo = fixed?.by === "hand" ? fixed.to : livePrice(to, fuel);
   const distance = from && to ? distanceKm(from, to) : null;
   const straight = distance === null ? null : thousandths(2 * distance);
-  const own = state.typed[typedKey(state)];
+  const own = state.typed[pairKey(state)];
   const km = own ?? straight;
   const result = priceFrom === null || priceTo === null || obstacle ? null : compute(litres, priceFrom, priceTo, km ?? 0, perKm);
   const refused = current.from !== null && invalid(current.from, fuel, now) !== null;
-  const rows = current.from && !refused ? rank(state.stations, current.from, fuel, litres, perKm, now, state.typed) : [];
+  const rows = current.from && !refused ? rank(state.stations, current.from, fuel, litres, perKm, now, rankKm(state)) : [];
   const near = refused ? around(state.stations, current.from!, fuel, now) : null;
 
   const reach = Math.max(result?.threshold_km ?? 0, (straight ?? 0) / 1000) * 1.35 || 10;
@@ -129,6 +141,7 @@ export function verdict(m: Model): Verdict | null {
   if (threshold_case === "no_threshold") return { tone: "gain", text: t.noThreshold };
   if (m.typed) {
     if (isZero(balance)) return { tone: "even", text: t.even };
+    if (balance > 0 && tooShort(m.km!, m.straight)) return { tone: "even", text: t.onlyOnTheWay };
     const amount = money(Math.abs(balance), m.state.lang);
     return balance > 0 ? { tone: "gain", text: t.gain(amount) } : { tone: "loss", text: t.loss(amount) };
   }
@@ -243,13 +256,14 @@ export function sums(m: Model): string {
   const t = TEXT[lang];
   if (!m.result || m.priceFrom === null || m.priceTo === null) return "";
   const { gross_saving, trip_cost, balance } = m.result;
-  const tone = isZero(balance) ? "even" : balance > 0 ? "gain" : "loss";
+  const unsure = verdict(m)?.text === t.onlyOnTheWay;
+  const tone = isZero(balance) || unsure ? "even" : balance > 0 ? "gain" : "loss";
   const part = (name: string, label: string, value: string, detail: string) =>
     `<div class="${name}"><dt>${label}</dt> <dd>${value}${detail && ` <small>${detail}</small>`}</dd></div>`;
   const known = m.km !== null;
   return `<dl>${part("sum", t.saving, money(gross_saving, lang), `${plain(litres, lang)} L × ${price(m.priceFrom - m.priceTo, lang).replace("-", "−")}`)}`
     + part("sum minus", t.trip, known ? money(trip_cost, lang) : "–", known ? `${kilometres(m.km!, lang, m.typed)} × ${rate(perKm, lang)}` : t.tripUnknown)
-    + (known ? part(`sum total ${tone}`, m.typed ? t.balance : t.atBest, money(balance, lang, m.typed), "") : "") + "</dl>"
+    + (known ? part(`sum total ${tone}`, unsure ? t.ifOnTheWay : m.typed ? t.balance : t.atBest, money(balance, lang, m.typed), "") : "") + "</dl>"
     + (m.from?.motorway || m.to?.motorway ? `<p class="toll">${t.motorway}</p>` : "");
 }
 const rate = (perKm: number, lang: Lang) => (lang === "fr" ? `${plain(perKm, lang, 2)}\u00a0€` : `€${plain(perKm, lang, 2)}`);
@@ -279,7 +293,7 @@ export function kmNote(m: Model): string {
   if (!m.result) return "";
   if (m.km === null) return t.typeKm;
   if (!m.typed) return t.minimum;
-  return m.straight !== null && m.km < m.straight ? t.onTheWay : t.ownKm;
+  return tooShort(m.km, m.straight) ? t.onTheWay : t.ownKm;
 }
 
 /** La moins chère quand elle n'est pas la mieux classée, ou la mieux classée quand on regarde une autre station. */
@@ -346,7 +360,7 @@ export function spoken(m: Model): string {
 /** Annonce après une saisie ou un choix : la phrase, puis l'âge de chaque prix et ce qui le rend douteux. */
 export function announced(source: Source, m: Model): string {
   const { lang, fuel, now } = m.state;
-  const warning = [heading(m), caution(source, m)].filter(Boolean);
+  const warning = [source.cleared ? TEXT[lang].cleared : "", heading(m), caution(source, m)].filter(Boolean);
   if (m.obstacle) return sentences(sign(m), ...warning);
   const ages = (["from", "to"] as const).flatMap((side) => {
     const station = m[side];
@@ -474,6 +488,8 @@ export interface Source {
   place: string | null;
   /** Ce que le site a changé ou n'a pas pu faire, en HTML. */
   notice: string | null;
+  /** Des kilomètres saisis pour un autre trajet viennent d'être effacés. */
+  cleared: boolean;
 }
 
 export function status(source: Source, m: Model): string {
@@ -495,5 +511,6 @@ export function status(source: Source, m: Model): string {
     if (m.obstacle?.side !== "link") text += ` ${button("current", t.useCurrent)}`;
   }
   if (source.phase === "error") text = `<strong>${fixed?.by === "link" ? "" : `${t.error(source.place && escape(source.place))} `}${t.byHand}</strong> ${button("retry", t.retry)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
-  return text + (source.notice ? ` <span class="notice">${source.notice}</span>` : "");
+  const notice = [source.notice, source.cleared && t.cleared].filter(Boolean).join(" ");
+  return text + (notice ? ` <span class="notice">${notice}</span>` : "");
 }
