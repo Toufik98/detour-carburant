@@ -2,10 +2,12 @@
 
   python -m app.importer                    import
   python -m app.importer --restore [nom]    remet en service l'autre instantané gardé, après contrôle
+  python -m app.importer --accept fichier   import qui prend « instantane » ou « quotidien » malgré ce qu'il a perdu
 
 Une erreur laisse en service l'instantané précédent. L'instantané garde les archives reçues : une réponse
-304 le reconstruit à partir d'elles, avec les règles et l'heure du moment. Seule exception : un quotidien
-en panne, qui n'apporte que les fermetures, est remplacé par celui en service ; les prix avancent.
+304 le reconstruit à partir d'elles, avec les règles et l'heure du moment. Deux exceptions, où l'archive en
+service est reprise et l'autre fichier avance : un quotidien en panne, qui n'apporte que les fermetures, et
+un fichier lisible mais vidé d'une partie de son contenu (voir KEPT).
 """
 import csv
 import fcntl
@@ -45,16 +47,32 @@ MAX_SECONDS = 180
 MIN_STATIONS, MIN_PRICES = 8000, 25000
 MAX_REJECTED = 0.01
 RECENT_SHORTAGE = timedelta(days=30)
+# Part, en %, de ce que porte le fichier en service que le suivant doit garder. Mesuré sur les 31 quotidiens de décembre 2026,
+# d'un jour au suivant : au moins 99,96 % des identifiants (99,81 % sur le mois), aucune position ni commune perdue,
+# de 54 à 62 stations avec une fermeture (au plus 7 % de moins), de 23 464 à 24 861 ruptures (au plus 3 % de moins).
+# Les seuils sont larges : ils visent un fichier vidé, pas un jour agité. Un vrai changement se prend avec --accept.
+KEPT = {"identifiants": 95, "positions": 95, "communes": 95, "ruptures": 50, "fermetures": 50}
+CHECKED = {"instantane": ("identifiants", "positions", "communes", "ruptures"), "quotidien": ("identifiants", "fermetures")}
 
 
 # ------------------------------------------------------------------ téléchargement
 def in_service(name: str, previous: Path) -> tuple[bytes, dict] | None:
-    """Archive de l'instantané en service et sa provenance, si elle est intacte et vient du producteur."""
+    """Archive de l'instantané en service et sa provenance, si elle est intacte et vient du producteur.
+    checked_at : dernière fois que le producteur l'a donnée ou confirmée, None si un instantané de la 1.0.5 ne le dit pas."""
     kept = previous / "sources" / f"{name}.zip"
     if not (previous / "meta.json").exists() or not kept.exists():
         return None
-    raw, known = kept.read_bytes(), json.loads((previous / "meta.json").read_text())["sources"][name]
+    meta = json.loads((previous / "meta.json").read_text())
+    raw, known = kept.read_bytes(), meta["sources"][name] | state(meta, name)
     return None if known["http"] is None or digest(raw) != known["sha256"] else (raw, known)
+
+
+def state(meta: dict, name: str) -> dict:
+    """Date et état d'une source. Un instantané de la 1.0.5 ne les écrit pas : son import avait tout vérifié, sauf un quotidien repris."""
+    source = meta["sources"][name]
+    if "status" in source:
+        return {key: source[key] for key in ("checked_at", "status")}
+    return {"checked_at": None, "status": "unavailable"} if source["http"] == "repris" else {"checked_at": meta["checked_at"], "status": "ok"}
 
 
 def fetch(name: str, previous: Path) -> tuple[bytes, dict]:
@@ -148,6 +166,41 @@ def published(source: dict) -> str | None:
     return source["last_modified"] and parsedate_to_datetime(source["last_modified"]).astimezone(PARIS).isoformat()
 
 
+def facts(name: str, stations: list[dict]) -> dict[str, set]:
+    """Ce que le fichier porte d'utile. Une rupture ou une fermeture sans date lisible ne compte pas."""
+    stations = [pdv for pdv in stations if not pdv.get("cp", "").startswith("99")]
+    found = {"identifiants": {pdv.get("id") for pdv in stations},
+             "positions": {pdv.get("id") for pdv in stations if position(pdv)[0] is not None},
+             "communes": {pdv.get("id") for pdv in stations if clean(pdv["ville"])},
+             "ruptures": {(pdv.get("id"), node.get("nom"), node.get("debut")) for pdv in stations for node in pdv["rupture"] if moment(node.get("debut"))},
+             "fermetures": {pdv.get("id") for pdv in stations if any(moment(node.get("debut")) for node in pdv["fermeture"])}}
+    return {fact: found[fact] for fact in CHECKED[name]}
+
+
+def losses(name: str, stations: list[dict], kept: bytes) -> str:
+    """Ce que le nouveau fichier a perdu face à celui en service, ou un texte vide."""
+    new, old, lost = facts(name, stations), facts(name, parse(kept)), []
+    for fact, known in old.items():
+        # Ruptures et fermetures se renouvellent : on compare leur nombre. Une station, elle, doit être la même.
+        left = len(new[fact]) if fact in ("ruptures", "fermetures") else len(new[fact] & known)
+        if 100 * left < KEPT[fact] * len(known):
+            lost.append(f"{fact} : {left} pour {len(known)} en service, au moins {KEPT[fact]} % attendus")
+    return " ; ".join(lost)
+
+
+def refused(name: str, source: dict, stations: list[dict], previous: Path, accepted: str | None) -> tuple[bytes, dict] | None:
+    """Archive à reprendre si le fichier reçu a trop perdu, sauf s'il est accepté."""
+    kept = in_service(name, previous)
+    if not kept or kept[1]["sha256"] == source["sha256"] or not (lost := losses(name, stations, kept[0])):
+        return None
+    if name == accepted:
+        print(f"{name} accepté malgré {lost}", file=sys.stderr)
+        return None
+    print(f"{name} refusé ({lost}) : fichier du {published(kept[1])} gardé, nouvel essai au prochain passage. "
+          f"Si le producteur a vraiment changé : python -m app.importer --accept {name}", file=sys.stderr)
+    return kept[0], kept[1] | {"http": "repris", "status": "refused", "problem": lost}
+
+
 def read_daily(previous: Path, minimum: int) -> tuple[bytes, dict, list[dict]]:
     """Quotidien du producteur ou, s'il est en panne, celui en service. Sa provenance reste celle du bon fichier :
     le passage suivant redemande donc le fichier avec le bon ETag."""
@@ -161,9 +214,10 @@ def read_daily(previous: Path, minimum: int) -> tuple[bytes, dict, list[dict]]:
         kept = in_service("quotidien", previous)
         if not kept:
             raise
-        raw, source = kept[0], kept[1] | {"http": "repris"}
+        problem = f"{type(error).__name__} : {clean(str(error))}"
+        raw, source = kept[0], kept[1] | {"http": "repris", "status": "unavailable", "problem": problem}
         stations = parse(raw)
-        print(f"quotidien du producteur inutilisable ({type(error).__name__} : {clean(str(error))}) : fermetures du fichier du "
+        print(f"quotidien du producteur inutilisable ({problem}) : fermetures du fichier du "
               f"{published(source)} gardées, nouvel essai au prochain passage", file=sys.stderr)
     return raw, source, stations
 
@@ -345,16 +399,27 @@ def table(stations: list[dict]) -> str:
     return buffer.getvalue()
 
 
-def write(folder: Path, previous: Path, now: datetime) -> dict:
+def write(folder: Path, previous: Path, now: datetime, accepted: str | None = None) -> dict:
     sample = os.environ.get("SOURCE_URL") == "sample"
     minimum = (100, 400) if sample else (MIN_STATIONS, MIN_PRICES)
-    archives, sources = {}, {}
+    archives, sources, checked_at = {}, {}, now.astimezone(UTC).isoformat(timespec="seconds")
+    fine = {"checked_at": checked_at, "status": "ok", "problem": None}
     archives["instantane"], sources["instantane"] = fetch("instantane", previous)
+    sources["instantane"] |= fine
     snapshot = parse(archives["instantane"])
     archives["quotidien"], sources["quotidien"], daily = read_daily(previous, minimum[0])
+    if sources["quotidien"]["http"] != "repris":
+        sources["quotidien"] |= fine
+        if kept := refused("quotidien", sources["quotidien"], daily, previous, accepted):
+            archives["quotidien"], sources["quotidien"] = kept
+            daily = parse(kept[0])
+    # D'abord les contrôles absolus : un instantané mauvais arrête l'import, il n'est pas seulement refusé.
     stations, summary = build(snapshot, daily, now, minimum)
+    if kept := refused("instantane", sources["instantane"], snapshot, previous, accepted):
+        archives["instantane"], sources["instantane"] = kept
+        stations, summary = build(parse(kept[0]), daily, now, minimum)
     meta = {"file_time": published(sources["instantane"]), "closures_file_time": published(sources["quotidien"]),
-            "checked_at": now.astimezone(UTC).isoformat(timespec="seconds"), "sample": sample, **summary, "sources": sources}
+            "checked_at": sources["instantane"]["checked_at"], "sample": sample, **summary, "sources": sources}
 
     def dump(path: str, value) -> None:
         (folder / path).write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -380,7 +445,7 @@ def exclusive(data: Path) -> Iterator[None]:
         yield
 
 
-def publish(data: Path, now: datetime) -> dict:
+def publish(data: Path, now: datetime, accepted: str | None = None) -> dict:
     """Sur le poste : même bascule que run-jobs, qui s'en charge lui-même sur le serveur."""
     with exclusive(data):
         name = f"{datetime.now(UTC):%Y%m%dT%H%M%S%f}Z"
@@ -389,7 +454,7 @@ def publish(data: Path, now: datetime) -> dict:
         partial = data / f"{name}.partial"
         partial.mkdir()
         try:
-            meta = write(partial, data / "current", now)
+            meta = write(partial, data / "current", now, accepted)
         except BaseException:
             shutil.rmtree(partial)
             raise
@@ -429,11 +494,17 @@ def main() -> None:
     if sys.argv[1:2] == ["--restore"]:
         print(f"{restore(data, *sys.argv[2:3])} : en service")
         return
+    accepted = None
+    if sys.argv[1:2] == ["--accept"]:
+        if len(sys.argv) != 3 or sys.argv[2] not in FEEDS:
+            raise SystemExit(f"Un seul fichier à la fois : --accept {' ou --accept '.join(FEEDS)}")
+        accepted = sys.argv[2]
     target = os.environ.get("SNAPSHOT")
-    meta = write(Path(target), data / "current", now) if target else publish(data, now)
+    meta = write(Path(target), data / "current", now, accepted) if target else publish(data, now, accepted)
     print(json.dumps({"stations": meta["counts"]["stations"], "prices": meta["counts"]["prices"],
                       "rejected": meta["counts"]["rejected"], "outliers": meta["counts"]["outliers"],
                       "http": {name: source["http"] for name, source in meta["sources"].items()},
+                      "status": {name: source["status"] for name, source in meta["sources"].items()},
                       "file_time": meta["file_time"], "seconds": round(time.monotonic() - started, 1),
                       "peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}))
 
