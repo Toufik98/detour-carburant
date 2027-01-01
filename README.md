@@ -88,7 +88,7 @@ Si le fichier quotidien est en panne, l'import garde celui en service et publie 
 
 ### Un fichier refusé
 
-Un fichier lisible peut être vidé : plus de fermetures, de ruptures, de positions ou de communes, ou d'autres identifiants. L'import compare chaque fichier à celui en service, avec les seuils `KEPT` de `importer.py`. S'il a trop perdu, celui en service est gardé et l'autre fichier avance. Cela se voit :
+Un fichier lisible peut être vidé : plus de fermetures, de ruptures, de positions, de communes ou de dates de prix, ou d'autres identifiants. Il peut aussi annoncer d'un coup bien plus de fermetures ou de ruptures. L'import compare chaque fichier à celui en service, avec les seuils `KEPT` et `MAX_RISE` de `importer.py`. S'il s'en écarte trop, celui en service est gardé et l'autre fichier avance. Cela se voit :
 
 - dans le journal : « quotidien refusé (fermetures : 0 pour 60 en service, au moins 50 % attendus) » ;
 - dans le bilan et dans `/api/v1/meta` : `refused` au lieu de `ok`, avec la date du dernier fichier accepté ;
@@ -100,4 +100,4 @@ Le fichier est redemandé à chaque import, et le refus tombe de lui-même dès 
 docker compose run --rm detour-carburant-job-import python -m app.importer --accept quotidien   # ou instantane
 ```
 
-Elle ne vaut que pour ce fichier et cet import ; le fichier accepté sert ensuite de référence. Les contrôles de format et de nombre restent. Ne pas la lancer pendant l'import de chaque heure : elle efface les dossiers `.partial`.
+Elle ne vaut que pour ce fichier et cet import ; le fichier accepté sert ensuite de référence. Les contrôles de format et de nombre restent. Un seul import à la fois : pendant un autre, la commande s'arrête aussitôt sans rien changer, et il faut la relancer.

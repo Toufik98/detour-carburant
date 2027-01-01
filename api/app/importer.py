@@ -2,12 +2,12 @@
 
   python -m app.importer                    import
   python -m app.importer --restore [nom]    remet en service l'autre instantané gardé, après contrôle
-  python -m app.importer --accept fichier   import qui prend « instantane » ou « quotidien » malgré ce qu'il a perdu
+  python -m app.importer --accept fichier   import qui prend « instantane » ou « quotidien » malgré son écart avec celui en service
 
 Une erreur laisse en service l'instantané précédent. L'instantané garde les archives reçues : une réponse
 304 le reconstruit à partir d'elles, avec les règles et l'heure du moment. Deux exceptions, où l'archive en
 service est reprise et l'autre fichier avance : un quotidien en panne, qui n'apporte que les fermetures, et
-un fichier lisible mais vidé d'une partie de son contenu (voir KEPT).
+un fichier lisible mais vidé d'une partie de son contenu, ou gonflé (voir KEPT et MAX_RISE).
 """
 import csv
 import fcntl
@@ -49,10 +49,15 @@ MAX_REJECTED = 0.01
 RECENT_SHORTAGE = timedelta(days=30)
 # Part, en %, de ce que porte le fichier en service que le suivant doit garder. Mesuré sur les 31 quotidiens de décembre 2026,
 # d'un jour au suivant : au moins 99,96 % des identifiants (99,81 % sur le mois), aucune position ni commune perdue,
-# de 54 à 62 stations avec une fermeture (au plus 7 % de moins), de 23 464 à 24 861 ruptures (au plus 3 % de moins).
+# au moins 98 % des prix datés (97 % sur le mois), de 54 à 62 stations avec une fermeture (au plus 7 % de moins),
+# de 23 829 à 25 369 ruptures (au plus 3 % de moins).
 # Les seuils sont larges : ils visent un fichier vidé, pas un jour agité. Un vrai changement se prend avec --accept.
-KEPT = {"identifiants": 95, "positions": 95, "communes": 95, "ruptures": 50, "fermetures": 50}
-CHECKED = {"instantane": ("identifiants", "positions", "communes", "ruptures"), "quotidien": ("identifiants", "fermetures")}
+KEPT = {"identifiants": 95, "positions": 95, "communes": 95, "prix datés": 95, "ruptures": 50, "fermetures": 50}
+CHECKED = {"instantane": ("identifiants", "positions", "communes", "prix datés", "ruptures"), "quotidien": ("identifiants", "fermetures")}
+# Plafond, en %, des ruptures et des fermetures : un faux pic pris pour référence ferait refuser les bons fichiers suivants.
+# Plus forte hausse mesurée en un jour : 9 % en décembre 2026, 6 % pendant la pénurie d'octobre 2022 (23 % en sept jours).
+# À 150, le retour à la normale passe toujours : 100 pour 150 font 67 %, au-dessus des 50 attendus. À 200, il serait au bord.
+MAX_RISE = 150
 
 
 # ------------------------------------------------------------------ téléchargement
@@ -167,29 +172,34 @@ def published(source: dict) -> str | None:
 
 
 def facts(name: str, stations: list[dict]) -> dict[str, set]:
-    """Ce que le fichier porte d'utile. Une rupture ou une fermeture sans date lisible ne compte pas."""
+    """Ce que le fichier porte d'utile. Un prix, une rupture ou une fermeture sans date lisible ne compte pas."""
     stations = [pdv for pdv in stations if not pdv.get("cp", "").startswith("99")]
     found = {"identifiants": {pdv.get("id") for pdv in stations},
              "positions": {pdv.get("id") for pdv in stations if position(pdv)[0] is not None},
              "communes": {pdv.get("id") for pdv in stations if clean(pdv["ville"])},
+             "prix datés": {(pdv.get("id"), node.get("nom")) for pdv in stations for node in pdv["prix"]
+                            if node.get("nom") in FUELS and moment(node.get("maj"))},
              "ruptures": {(pdv.get("id"), node.get("nom"), node.get("debut")) for pdv in stations for node in pdv["rupture"] if moment(node.get("debut"))},
              "fermetures": {pdv.get("id") for pdv in stations if any(moment(node.get("debut")) for node in pdv["fermeture"])}}
     return {fact: found[fact] for fact in CHECKED[name]}
 
 
 def losses(name: str, stations: list[dict], kept: bytes) -> str:
-    """Ce que le nouveau fichier a perdu face à celui en service, ou un texte vide."""
+    """Ce que le nouveau fichier a perdu, ou gagné d'invraisemblable, face à celui en service, ou un texte vide."""
     new, old, lost = facts(name, stations), facts(name, parse(kept)), []
     for fact, known in old.items():
-        # Ruptures et fermetures se renouvellent : on compare leur nombre. Une station, elle, doit être la même.
-        left = len(new[fact]) if fact in ("ruptures", "fermetures") else len(new[fact] & known)
+        # Ruptures et fermetures se renouvellent : on compare leur nombre. Une station ou un prix doit être le même.
+        counted = fact in ("ruptures", "fermetures")
+        left = len(new[fact]) if counted else len(new[fact] & known)
         if 100 * left < KEPT[fact] * len(known):
             lost.append(f"{fact} : {left} pour {len(known)} en service, au moins {KEPT[fact]} % attendus")
+        elif counted and known and 100 * left > MAX_RISE * len(known):  # sans rien en service, toute hausse serait refusée
+            lost.append(f"{fact} : {left} pour {len(known)} en service, au plus {MAX_RISE} % attendus")
     return " ; ".join(lost)
 
 
 def refused(name: str, source: dict, stations: list[dict], previous: Path, accepted: str | None) -> tuple[bytes, dict] | None:
-    """Archive à reprendre si le fichier reçu a trop perdu, sauf s'il est accepté."""
+    """Archive à reprendre si le fichier reçu s'écarte trop de celui en service, sauf s'il est accepté."""
     kept = in_service(name, previous)
     if not kept or kept[1]["sha256"] == source["sha256"] or not (lost := losses(name, stations, kept[0])):
         return None
@@ -439,22 +449,27 @@ def write(folder: Path, previous: Path, now: datetime, accepted: str | None = No
 # ------------------------------------------------------------------ publication
 @contextmanager
 def exclusive(data: Path) -> Iterator[None]:
-    """Un seul import ou retour en arrière à la fois ; le suivant attend."""
+    """Un seul import ou retour en arrière à la fois ; le suivant s'arrête aussitôt. Le fichier est dans le volume, donc commun à tous
+    les conteneurs ; le verrou appartient au programme, et disparaît avec lui même s'il est tué."""
     with open(data / ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Un autre import ou retour en arrière est déjà en cours : rien n'a changé. À relancer quand il sera fini.") from None
         yield
 
 
 def publish(data: Path, now: datetime, accepted: str | None = None) -> dict:
-    """Sur le poste : même bascule que run-jobs, qui s'en charge lui-même sur le serveur."""
+    """Commande lancée à la main : même bascule que run-jobs. Il prépare et publie ses dossiers .partial hors du verrou :
+    ceux d'ici ont un autre nom, pour qu'aucun n'efface ceux de l'autre."""
     with exclusive(data):
         name = f"{datetime.now(UTC):%Y%m%dT%H%M%S%f}Z"
-        for left in data.glob("*.partial"):
+        for left in data.glob("*.local"):
             shutil.rmtree(left)
-        partial = data / f"{name}.partial"
+        partial = data / f"{name}.local"
         partial.mkdir()
         try:
-            meta = write(partial, data / "current", now, accepted)
+            meta = write(partial, (data / "current").resolve(), now, accepted)
         except BaseException:
             shutil.rmtree(partial)
             raise
@@ -468,7 +483,7 @@ def publish(data: Path, now: datetime, accepted: str | None = None) -> dict:
 
 def activate(data: Path, name: str) -> None:
     """Remplace le lien current d'un seul coup."""
-    following = data / ".next"
+    following = data / ".next.local"  # run-jobs a le sien, .next
     following.unlink(missing_ok=True)
     following.symlink_to(name)
     following.replace(data / "current")
@@ -500,7 +515,11 @@ def main() -> None:
             raise SystemExit(f"Un seul fichier à la fois : --accept {' ou --accept '.join(FEEDS)}")
         accepted = sys.argv[2]
     target = os.environ.get("SNAPSHOT")
-    meta = write(Path(target), data / "current", now, accepted) if target else publish(data, now, accepted)
+    if target:  # run-jobs fournit le dossier et bascule lui-même
+        with exclusive(data):
+            meta = write(Path(target), (data / "current").resolve(), now, accepted)
+    else:
+        meta = publish(data, now, accepted)
     print(json.dumps({"stations": meta["counts"]["stations"], "prices": meta["counts"]["prices"],
                       "rejected": meta["counts"]["rejected"], "outliers": meta["counts"]["outliers"],
                       "http": {name: source["http"] for name, source in meta["sources"].items()},

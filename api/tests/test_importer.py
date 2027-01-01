@@ -95,7 +95,7 @@ def test_twice_without_change(client, data, producer):
     assert (data / "current").resolve() != first and content(data / "current") == before
     assert meta["checked_at"] == "2026-12-31T11:40:36+00:00" and meta["file_time"] == "2026-12-31T11:40:36+01:00"
     importer.publish(data, NOW)
-    assert len(list(data.glob("[0-9]*Z"))) == 2 and not list(data.glob("*.partial"))
+    assert len(list(data.glob("[0-9]*Z"))) == 2 and not list(data.glob("*.local"))
 
 
 def test_damaged_archive_is_downloaded_again(client, data, producer):
@@ -131,7 +131,7 @@ def test_bad_source_keeps_the_snapshot(raw, client, data, producer):
     with pytest.raises((ValueError, zipfile.BadZipFile, importer.expat.ExpatError)):
         importer.publish(data, NOW)
     assert (data / "current").resolve() == before and content(before) == files
-    assert not list(data.glob("*.partial"))
+    assert not list(data.glob("*.local"))
     assert client.get("/api/v1/departments/26/stations").status_code == 200
 
 
@@ -237,7 +237,7 @@ def test_bad_daily_file_without_a_good_one_stops_the_import(bad, data, producer,
     break_daily(producer, bad)
     with pytest.raises(errors):
         importer.publish(data, NOW)
-    assert (data / "current").resolve() == before and not list(data.glob("*.partial"))
+    assert (data / "current").resolve() == before and not list(data.glob("*.local"))
 
 
 def without(pattern: bytes, by: bytes = b"", every: int = 1):
@@ -248,6 +248,8 @@ def without(pattern: bytes, by: bytes = b"", every: int = 1):
     return edit
 
 
+CLOSED = without(rb"</pdv>", b'<fermeture type="T" debut="2026-12-30 08:00:00" fin=""/></pdv>', 2)
+OUT = b"".join(rb'<rupture \1nom="%s"\2' % fuel.encode() for fuel in importer.FUELS)
 OTHER_IDS = without(rb'(<pdv [^>]*?)id="(\d{5})', rb'\1id="9\2')
 # Bien formés, avec toutes leurs stations et tous leurs prix : aucun contrôle absolu ne les voit.
 EMPTIED = {
@@ -260,6 +262,10 @@ EMPTIED = {
     "une position sur dix absente": ("instantane", without(rb'latitude="[^"]*"', b'latitude=""', 10), "positions"),
     "communes absentes": ("instantane", without(rb"<ville>.*?</ville>", b"<ville> </ville>"), "communes"),
     "instantané, autres identifiants": ("instantane", OTHER_IDS, "identifiants"),
+    "prix sans date": ("instantane", without(rb'maj="[^"]*"', b'maj=""'), "prix datés"),
+    "un prix sur deux sans date": ("instantane", without(rb'maj="[^"]*"', b'maj=""', 2), "prix datés"),
+    "faux pic de fermetures": ("quotidien", CLOSED, "fermetures"),
+    "faux pic de ruptures": ("instantane", without(rb"<rupture ([^>]*?)nom=\"[^\"]*\"([^>]*/>)", OUT), "ruptures"),
 }
 LATER = NOW + timedelta(hours=1)
 
@@ -305,6 +311,59 @@ def test_usual_changes_are_accepted(client, data, producer, capsys):
     capsys.readouterr()
     meta = importer.publish(data, LATER)
     assert {source["status"] for source in meta["sources"].values()} == {"ok"} and not capsys.readouterr().err
+
+
+def closures(count: int):
+    """Le quotidien avec exactement ce nombre de stations fermées."""
+    def edit(xml: bytes) -> bytes:
+        seen = itertools.count()
+        return re.sub(rb"</pdv>", lambda found: b'<fermeture type="T" debut="2026-12-30 08:00:00" fin=""/></pdv>' if next(seen) < count else found[0],
+                      re.sub(rb"<fermeture[^>]*/>", b"", xml))
+    return edit
+
+
+def test_good_file_is_taken_right_after_a_false_peak(client, data, producer, monkeypatch):
+    """20 fermetures, 86 à tort, puis 21 et 19 : le pic n'entre pas, il ne fait donc pas refuser les bons fichiers suivants."""
+    deliver(producer, "quotidien", closures(20))
+    accept(monkeypatch, "quotidien")
+    found = []
+    for count in (86, 21, 19):
+        deliver(producer, "quotidien", closures(count))
+        found.append(importer.publish(data, LATER)["sources"]["quotidien"]["status"])
+    assert found == ["refused", "ok", "ok"]
+
+
+@pytest.mark.parametrize("peak", [20, 24, 30])
+def test_no_accepted_rise_blocks_the_return_to_normal(peak, client, data, producer, monkeypatch):
+    """Ni la plus forte hausse admise, suivie de la plus forte baisse vue en un jour, 7 %."""
+    deliver(producer, "quotidien", closures(20))
+    accept(monkeypatch, "quotidien")
+    for count in (peak, 18):
+        deliver(producer, "quotidien", closures(count))
+        assert importer.publish(data, LATER)["sources"]["quotidien"]["status"] == "ok"
+
+
+def test_rise_just_above_the_limit_is_refused(client, data, producer, monkeypatch, capsys):
+    deliver(producer, "quotidien", closures(20))
+    accept(monkeypatch, "quotidien")
+    deliver(producer, "quotidien", closures(31))
+    assert importer.publish(data, LATER)["sources"]["quotidien"]["status"] == "refused"
+    assert "fermetures : 31 pour 20 en service, au plus 150 % attendus" in capsys.readouterr().err
+
+
+def test_closures_come_back_after_none(client, data, producer, monkeypatch):
+    """Un vrai zéro accepté à la main ne fait pas refuser les fermetures suivantes."""
+    deliver(producer, "quotidien", closures(0))
+    accept(monkeypatch, "quotidien")
+    deliver(producer, "quotidien", closures(20))
+    assert importer.publish(data, LATER)["sources"]["quotidien"]["status"] == "ok"
+
+
+def test_ordinary_day_is_taken(client, data, producer, capsys):
+    """3 % de prix datés en moins : autant que le plus mauvais écart mesuré sur un mois."""
+    deliver(producer, "instantane", without(rb'maj="[^"]*"', b'maj=""', 34))
+    capsys.readouterr()
+    assert importer.publish(data, LATER)["sources"]["instantane"]["status"] == "ok" and not capsys.readouterr().err
 
 
 def accept(monkeypatch, *names: str) -> None:
