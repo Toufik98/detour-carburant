@@ -1254,6 +1254,45 @@ test("bouton retour : les kilomètres affichés sont toujours ceux du trajet aff
   else await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
 });
 
+for (const [lang, sentence] of [["", "Fermetures des stations connues au 29 décembre 2026 : vérifiez avant de partir."], ["en/", "Station closures known as of 29 December 2026: check before you go."]] as const)
+  test(`fermetures de plus de 48 heures : dites sous le calcul, avec leur date ${lang}`, async ({ page }) => {
+    let hours = 47;
+    await page.route("**/api/v1/meta", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), closures_file_time: new Date(Date.parse(cases.now) - hours * 3_600_000).toISOString() } });
+    });
+    const note = page.locator("#calcul .closures");
+    await open(page, `./${lang}`);
+    await expect(page.locator("#calcul dl")).toBeVisible();
+    await expect(note).toHaveCount(0);
+    hours = 49;
+    for (const width of [360, 1440]) {
+      await page.setViewportSize({ width, height: 740 });
+      await page.goto("about:blank");
+      await open(page, `./${lang}`);
+      await expect(note).toHaveText(sentence);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    }
+    // Dite aussi dans l'annonce, et avec les prix d'un lien.
+    await page.getByLabel("Litres").fill("50");
+    await expect(page.locator("#annonce")).toContainText(sentence.replace(/\.$/, ""));
+    await page.goto("about:blank");
+    await open(page, `./${lang}${LINK}`);
+    await expect(note).toHaveText(sentence);
+    // Aucune arrivée, donc aucun calcul : rien à en dire.
+    await page.goto("about:blank");
+    await open(page, `./${lang}`);
+    await page.locator("[name=carburant][value=GPLc]").check();
+    await expect(page.locator("#calcul dl")).toHaveCount(0);
+    await expect(note).toHaveCount(0);
+    // En panne, aucune date reçue : rien à en dire non plus.
+    await page.route("**/api/**", (route) => route.fulfill({ status: 503, json: {} }));
+    await page.goto("about:blank");
+    await page.goto(`./${lang}`);
+    await expect(page.locator("#reponse")).toHaveAttribute("data-phase", "error");
+    await expect(note).toHaveCount(0);
+  });
+
 const RESET = { "": "Litres, coût et carburant sont revenus à leurs valeurs de départ.", "en/": "Litres, cost and fuel are back to their starting values." } as const;
 for (const lang of ["", "en/"] as const) test(`retour à l'accueil : réglages remis au départ, et dit ${lang}`, async ({ page }) => {
   const state = page.locator("#etat");

@@ -4,7 +4,7 @@ import { kilometres, type Lang, plain, TEXT } from "./text.ts";
 import * as view from "./view.ts";
 
 interface Place { postcode: string; city: string; department: string; stations: number }
-interface Meta { file_time: string | null; stale: boolean; sample: boolean }
+interface Meta { file_time: string | null; closures_file_time: string | null; stale: boolean; sample: boolean }
 interface Department { file_time: string | null; stations: Station[] }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -22,7 +22,7 @@ const initial = (): view.State => ({
   from: example.stations[0]!.id, to: example.stations[1]!.id, typed: {}, fixed: null, scale: 0,
 });
 const state = initial();
-const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null, cleared: false, reset: false };
+const source: view.Source = { phase: "example", fileTime: example.now, closuresTime: null, stale: false, sample: false, place: null, notice: null, cleared: false, reset: false };
 let department = "26";
 /** Commune affichée dans la liste des départs. */
 let town: { postcode: string; key: string } | null = null;
@@ -111,7 +111,7 @@ function renderTrip(opening?: HTMLDetailsElement): view.Model {
   const sign = view.sign(m);
   if ($("verdict").textContent !== sign) $("verdict").textContent = sign;
   $("verdict").dataset.tone = view.verdict(m)?.tone ?? "none";
-  swap("calcul", view.cautionNote(source, m) + view.sums(m));
+  swap("calcul", view.cautionNote(source, m) + view.sums(m) + view.closuresNote(source, m));
   swap("encart", view.aside(m));
   swap("route", view.road(m));
   swap("note-km", view.kmNote(m));
@@ -215,7 +215,7 @@ async function load(code: string, choose: () => void, place: string | null = nul
     // Le cache peut rendre un fichier plus ancien que meta : le redemander. L'heure affichée reste celle du fichier reçu.
     if (found.file_time !== meta.file_time) found = await get<Department>(path, "no-cache").catch(() => found);
     if (mine !== request) throw new Late();
-    Object.assign(source, { phase: "ready", fileTime: found.file_time, stale: meta.stale, sample: meta.sample, place: null });
+    Object.assign(source, { phase: "ready", fileTime: found.file_time, closuresTime: meta.closures_file_time, stale: meta.stale, sample: meta.sample, place: null });
     Object.assign(state, { stations: found.stations, live: true, now: Date.now() });
     department = code;
     if (state.fixed?.by === "hand") state.fixed = linked;

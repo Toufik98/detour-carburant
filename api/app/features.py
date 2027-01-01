@@ -93,7 +93,7 @@ class Findings(Model):
 class Meta(Model):
     snapshot: str
     file_time: Annotated[datetime | None, Field(description="Heure du fichier des prix chez le producteur")]
-    closures_file_time: datetime | None
+    closures_file_time: Annotated[datetime | None, Field(description="Heure du fichier des fermetures. Elle n'avance plus si ce fichier est en panne chez le producteur ; les prix, si")]
     checked_at: Annotated[datetime, Field(description="Dernière vérification réussie, réponse 304 comprise")]
     stale: bool
     sample: Annotated[bool, Field(description="Vrai si l'application sert l'extrait de test")]

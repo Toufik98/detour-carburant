@@ -1,6 +1,7 @@
 # Changements
 
 ## 1.0.5
+- Fichier des fermetures en panne chez le producteur : les prix continuent d'avancer, avec les dernières fermetures reçues. Passé 48 heures, le résultat donne leur date.
 - API en panne : la page ne se déplace presque plus. « Deux prix à la main » est sous les réglages, et un bouton y mène depuis le haut de la page.
 - D'un lien à l'autre : la page ne dit plus que des kilomètres saisis sont effacés quand ils venaient du lien.
 - Retour à l'accueil après un lien : la page dit que litres, coût et carburant sont revenus à leurs valeurs de départ.
