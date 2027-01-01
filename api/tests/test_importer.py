@@ -1,6 +1,7 @@
 """Import : règles D5 à D10, archive hostile, pannes, répétition, bascule et retour en arrière."""
 import io
 import json
+import time
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -130,6 +131,119 @@ def test_bad_source_keeps_the_snapshot(raw, client, data, producer):
     assert (data / "current").resolve() == before and content(before) == files
     assert not list(data.glob("*.partial"))
     assert client.get("/api/v1/departments/26/stations").status_code == 200
+
+
+HTML = b"<!DOCTYPE html><html><body>Service momentan\xc3\xa9ment indisponible</body></html>" * 60
+DAILY = feed("quotidien")
+BAD_DAILY = {"html": HTML, "vide": b"", "sans station": archive(), "entités": archive(BOMB), "deux fichiers": archive(DAILY, b=b""),
+             "xml tronqué": archive(DAILY[:-1000]), "zip tronqué": archive(DAILY)[:-2000],
+             "incomplet": archive(b"<pdv_liste>" + b'<pdv id="1000001" cp="01000"/>' * 99 + b"</pdv_liste>"),
+             "404": 404, "500": 500, "503": 503, "coupé": "coupé"}
+
+
+def break_daily(producer, bad) -> None:
+    """Une archive mauvaise répond 200, avec son propre ETag, comme la page HTML du 1er janvier 2027."""
+    if isinstance(bad, bytes):
+        producer.archives["jour"] = bad
+    else:
+        producer.trouble["jour"] = bad
+
+
+def new_prices(producer, before: bytes = b'valeur="1.938"', after: bytes = b'valeur="1.937"') -> None:
+    """L'instantané suivant du producteur, une heure plus tard, avec un prix changé."""
+    assert before in FEED
+    producer.archives["instantane_ruptures"] = importer.pack(FEED.replace(before, after))
+    producer.modified = "Thu, 31 Dec 2026 11:40:36 GMT"
+
+
+@pytest.mark.parametrize("bad", BAD_DAILY.values(), ids=BAD_DAILY)
+def test_bad_daily_file_does_not_hold_prices_back(bad, client, data, producer, station, capsys):
+    """Le quotidien n'apporte que les fermetures : celui en service est repris, avec son ETag et sa date."""
+    good, kept = json.loads((data / "current/meta.json").read_text()), daily_archive(data)
+    closed = station("18350003", "18")["closure"]
+    break_daily(producer, bad)
+    new_prices(producer)
+    capsys.readouterr()
+    for _ in range(3):  # deux instantanés gardés : le bon fichier doit passer de l'un à l'autre
+        meta = importer.publish(data, NOW + timedelta(hours=1))
+        assert (meta["file_time"], meta["closures_file_time"]) == ("2026-12-31T12:40:36+01:00", "2026-12-31T11:40:36+01:00")
+        assert meta["sources"]["quotidien"] == good["sources"]["quotidien"] | {"http": "repris"} and daily_archive(data) == kept
+        journal = capsys.readouterr().err.splitlines()
+        assert len(journal) == 1 and journal[0].startswith("quotidien du producteur inutilisable (")
+        assert "fermetures du fichier du 2026-12-31T11:40:36+01:00" in journal[0]
+    assert station("6670007", "06")["fuels"]["Gazole"]["price"] == 1.937 and station("18350003", "18")["closure"] == closed
+    answer = client.get("/api/v1/meta").json()
+    assert (answer["file_time"], answer["closures_file_time"], answer["stale"]) == (meta["file_time"], meta["closures_file_time"], False)
+
+
+def test_daily_file_is_asked_again(client, data, producer, station, capsys):
+    """Après la panne : 304 si le bon fichier est revenu, 200 s'il y en a un neuf. L'ETag de la page HTML n'est jamais gardé."""
+    good = producer.archives["jour"]
+    producer.archives["jour"] = HTML
+    importer.publish(data, NOW)
+    importer.publish(data, NOW)
+    producer.archives["jour"] = good
+    assert importer.publish(data, NOW)["sources"]["quotidien"]["http"] == 304
+    assert producer.answers[1::2] == [200, 200, 200, 304]
+    producer.archives["jour"] = HTML
+    importer.publish(data, NOW)
+    producer.archives["jour"] = importer.pack(DAILY.replace(b'fin="2027-01-04', b'fin="2027-01-09'))
+    producer.modified = "Fri, 01 Jan 2027 04:00:00 GMT"
+    capsys.readouterr()
+    meta = importer.publish(data, NOW)
+    assert meta["sources"]["quotidien"]["http"] == 200 and meta["closures_file_time"] == "2027-01-01T05:00:00+01:00"
+    assert station("18350003", "18")["closure"]["until"] == "2027-01-09T00:00:00+01:00" and not capsys.readouterr().err
+
+
+def test_closures_of_a_kept_file_still_end(client, data, producer, station):
+    """Un fichier repris est relu à l'heure du moment : une fermeture finie ne reste pas affichée."""
+    assert station("11100017", "11")["closure"]
+    producer.archives["jour"] = HTML
+    importer.publish(data, NOW + timedelta(days=2))
+    assert station("11100017", "11")["closure"] is None and station("18350003", "18")["closure"]
+
+
+def test_slow_daily_file_is_dropped_in_time(client, data, producer, monkeypatch):
+    """Un envoi au compte-gouttes ne retient pas les prix jusqu'à l'arrêt de la tâche."""
+    monkeypatch.setattr(importer, "MAX_SECONDS", 1)
+    producer.trouble["jour"] = "lent"
+    started = time.monotonic()
+    assert importer.publish(data, NOW)["sources"]["quotidien"]["http"] == "repris"
+    assert time.monotonic() - started < 4
+
+
+@pytest.mark.parametrize("bad", [HTML, 503, "coupé"], ids=["html", "503", "coupé"])
+def test_bad_daily_file_without_a_good_one_stops_the_import(bad, data, producer, monkeypatch):
+    """Premier import, copie abîmée ou extrait de l'image : rien à reprendre, donc échec et rien de publié."""
+    errors = (OSError, zipfile.BadZipFile)
+    break_daily(producer, bad)
+    with pytest.raises(errors):
+        importer.publish(data, NOW)
+    assert not list(data.glob("[0-9]*"))
+    with monkeypatch.context() as patch:
+        patch.setenv("SOURCE_URL", "sample")
+        importer.publish(data, NOW)
+    with pytest.raises(errors):
+        importer.publish(data, NOW)
+    producer.trouble.clear()
+    producer.archives["jour"] = importer.pack(DAILY)
+    importer.publish(data, NOW)
+    (data / "current/sources/quotidien.zip").write_bytes(HTML)
+    before = (data / "current").resolve()
+    break_daily(producer, bad)
+    with pytest.raises(errors):
+        importer.publish(data, NOW)
+    assert (data / "current").resolve() == before and not list(data.glob("*.partial"))
+
+
+@pytest.mark.parametrize("daily", [None, HTML], ids=["quotidien bon", "quotidien mauvais"])
+def test_bad_live_file_always_stops_the_import(daily, client, data, producer):
+    before = (data / "current").resolve()
+    producer.archives["instantane_ruptures"] = HTML
+    producer.archives["jour"] = daily or producer.archives["jour"]
+    with pytest.raises(zipfile.BadZipFile):
+        importer.publish(data, NOW)
+    assert (data / "current").resolve() == before
 
 
 @pytest.mark.parametrize("failure", [403, 404, 500, 503])
