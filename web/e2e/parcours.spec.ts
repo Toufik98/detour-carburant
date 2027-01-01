@@ -33,6 +33,19 @@ async function choose(page: Page, search: string): Promise<void> {
   // Le verdict s'il y en a un, sinon le choix d'une station.
   await expect(page.locator("#verdict:focus, #depart:focus")).toHaveCount(1);
 }
+/** Somme des déplacements de la page depuis son ouverture. */
+const watchShift = (page: Page) => page.addInitScript(() => {
+  Object.assign(window, { shift: 0 });
+  new PerformanceObserver((list) => { for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shift: number }).shift += e.value; }).observe({ type: "layout-shift", buffered: true });
+});
+const shift = (page: Page) => page.evaluate(() => (window as unknown as { shift: number }).shift);
+/** Change l'état du fichier que donne l'API : fermetures d'il y a tant d'heures, prix en retard. */
+const meta = (page: Page, change: () => { closures_file_time?: string; stale?: boolean }) => page.route("**/api/v1/meta", async (route) => {
+  const response = await route.fetch();
+  await route.fulfill({ response, json: { ...await response.json(), ...change() } });
+});
+const hoursAgo = (hours: number) => new Date(Date.parse(cases.now) - hours * 3_600_000).toISOString();
+const down = (page: Page, path = "**/api/**") => page.route(path, (route) => route.fulfill({ status: 503, json: {} }));
 const row = (page: Page, position: number) => page.locator("#liste .way").nth(position - 1);
 const verdict = (page: Page) => page.locator("#verdict");
 
@@ -571,26 +584,20 @@ test("G6, un pas de curseur ne redessine que ce qui change", async ({ page }) =>
 
 for (const width of [360, 768, 1440]) for (const lang of ["", "en/"]) test(`M1, un lien ne déplace pas la page en se chargeant, ${width} px ${lang}`, async ({ page }) => {
   await page.setViewportSize({ width, height: width === 360 ? 640 : 900 });
-  await page.addInitScript(() => {
-    Object.assign(window, { shift: 0 });
-    new PerformanceObserver((list) => { for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shift: number }).shift += e.value; }).observe({ type: "layout-shift", buffered: true });
-  });
+  await watchShift(page);
   await page.route("**/api/v1/departments/**", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
   for (const link of [
     "", from("26500004", "26000016"), from("26000013", "26000014"), LINK, LINK.replace("1898", "1888"), ...["", "&km=2", "&km=7", "&km=12"].map((typed) => `${from("26500004", "26000016")}${typed}&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z`)]) {
     await page.goto("about:blank");
     await open(page, `./${lang}${link}`);
     await page.waitForTimeout(200);
-    expect(await page.evaluate(() => (window as unknown as { shift: number }).shift), link).toBeLessThan(0.1);
+    expect(await shift(page), link).toBeLessThan(0.1);
   }
 });
 
 for (const [width, height] of [[360, 640], [390, 844], [768, 900], [1440, 900]] as const) for (const lang of ["", "en/"]) test(`D1, une panne ne déplace pas la page, ${width} px ${lang}`, async ({ page }) => {
   await page.setViewportSize({ width, height });
-  await page.addInitScript(() => {
-    Object.assign(window, { shift: 0 });
-    new PerformanceObserver((list) => { for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shift: number }).shift += e.value; }).observe({ type: "layout-shift", buffered: true });
-  });
+  await watchShift(page);
   await page.route("**/api/v1/**", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.fulfill({ status: 503, json: {} }); });
   const seen = "&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z";
   for (const link of ["", LINK, from("26000013", "26000014"), from("26500004", "26000016"), from("26500004", "26000016", seen), from("26500004", "26000016", `&km=12${seen}`)]) {
@@ -599,8 +606,106 @@ for (const [width, height] of [[360, 640], [390, 844], [768, 900], [1440, 900]] 
     await expect(page.locator("#reponse")).toHaveAttribute("data-phase", "error");
     await page.waitForTimeout(200);
     await expect(page.locator("#manuel")).toBeVisible();
-    expect(await page.evaluate(() => (window as unknown as { shift: number }).shift), link).toBeLessThan(0.1);
+    expect(await shift(page), link).toBeLessThan(0.1);
   }
+});
+
+for (const [width, height] of [[360, 640], [390, 844], [768, 1024]] as const) for (const lang of ["", "en/"]) test(`un lien sans prix ne déplace pas la page, prix en retard ou fermetures anciennes, ${width} px ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await watchShift(page);
+  let change = {};
+  await meta(page, () => change);
+  await page.route("**/api/v1/departments/**", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.continue(); });
+  for (change of [{ stale: true }, { closures_file_time: hoursAgo(49) }, { stale: true, closures_file_time: hoursAgo(49) }]) {
+    await page.goto("about:blank");
+    await open(page, `./${lang}${from("26500004", "26000016")}`);
+    await page.waitForTimeout(200);
+    expect(await shift(page), JSON.stringify(change)).toBeLessThan(0.1);
+  }
+});
+
+for (const [width, height] of [[1280, 720], [1366, 768], [1440, 900], [1280, 900], [1920, 1080]] as const) for (const lang of ["", "en/"]) test(`G3, l'avertissement des fermetures ne déplace pas l'accueil, ${width} × ${height} ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await watchShift(page);
+  await meta(page, () => ({ closures_file_time: hoursAgo(49) }));
+  await open(page, `./${lang}`);
+  await expect(page.locator("#calcul .closures")).toBeVisible();
+  await page.waitForTimeout(200);
+  expect(await shift(page)).toBeLessThan(0.1);
+});
+
+test("G1, en panne, la page n'affirme rien sur les stations voisines", async ({ page }) => {
+  const failed = async (text: string) => {
+    await expect(page.locator("#reponse")).toHaveAttribute("data-phase", "error");
+    await expect(verdict(page)).toHaveText(text);
+  };
+  // La page anglaise reçoit le trajet, dont l'arrivée n'est pas dans l'exemple.
+  await open(page);
+  await row(page, 2).click();
+  await down(page);
+  await page.locator("#langue").click();
+  await failed("Type in two prices to see the threshold.");
+  for (const link of [from("26000013", "26000016"), from("26500004", "26000016")]) {
+    await page.goto("about:blank");
+    await page.goto(`./${link}`);
+    await failed("Saisissez deux prix pour voir le seuil.");
+  }
+  // Les deux stations de l'exemple ne disent rien des autres, quel que soit le carburant.
+  await page.goto("about:blank");
+  await page.goto("./");
+  await failed("Rentable sous 7,8 km de détour");
+  for (const fuel of await page.locator("[name=carburant]").all()) {
+    await fuel.check();
+    await expect(verdict(page)).not.toHaveText(/Aucun|Choisissez/);
+  }
+});
+
+test("G2, l'avertissement des fermetures reste tant que le calcul reste", async ({ page }) => {
+  await meta(page, () => ({ closures_file_time: hoursAgo(49) }));
+  await open(page);
+  const note = page.locator("#calcul .closures");
+  await expect(note).toBeVisible();
+  const before = await verdict(page).innerText();
+  await down(page, "**/api/v1/departments/**");
+  await page.getByLabel("Commune ou code postal").fill("06670");
+  await page.locator("#resultats button").first().click();
+  await expect(page.locator("#etat")).toContainText("En attendant, le calcul précédent reste affiché");
+  await expect(verdict(page)).toHaveText(before);
+  await expect(note).toHaveText("Fermetures des stations connues au 29 décembre 2026 : vérifiez avant de partir.");
+  await expect(page.locator("#annonce")).toContainText("Fermetures des stations connues au 29 décembre 2026");
+  // Deux prix saisis à la main ne viennent plus de ces données.
+  await page.getByLabel("Prix au départ").fill("1,90");
+  await page.getByLabel("Prix à destination").fill("1,85");
+  await expect(verdict(page)).toHaveText("Rentable sous 10,0 km de détour");
+  await expect(note).toHaveCount(0);
+});
+
+for (const [width, height] of [[360, 640], [390, 844], [768, 1024], [1440, 900]] as const) for (const lang of ["", "en/"] as const) test(`G4, le résultat reste à l'écran pendant la saisie des deux prix, ${width} px ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await down(page);
+  await page.goto(`./${lang}`);
+  await page.locator("[data-action=hand]").click();
+  const recall = page.locator("#rappel");
+  const see = async (text: string) => {
+    await expect(verdict(page)).toHaveText(text);
+    await expect(recall).toHaveText(text);
+    await expect(recall).toBeInViewport({ ratio: 1 });
+  };
+  const tall = async () => (await page.locator("#manuel").boundingBox())!.height;
+  const before = await tall();
+  await page.keyboard.type("1.90");
+  await see(lang ? "Type in two prices to see the threshold." : "Saisissez deux prix pour voir le seuil.");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#prix-destination")).toBeFocused();
+  await page.keyboard.type("1.85");
+  await see(lang ? "Worth it under 10.0 km of detour" : "Rentable sous 10,0 km de détour");
+  // La suite de la page ne saute pas quand le résultat arrive.
+  expect(await tall()).toBe(before);
+  // Rappel pour les yeux : l'annonce le dit déjà, une seule fois.
+  await expect(recall).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator("#annonce")).toContainText(lang ? "Worth it under" : "Rentable sous");
+  expect((await page.locator("#annonce").textContent())!.split(lang ? "Worth it" : "Rentable").length).toBe(2);
+  expect(await page.locator("#manuel").ariaSnapshot()).not.toMatch(/Worth it|Rentable/);
 });
 
 test("M2, le verdict est annoncé et visible après le choix d'une commune", async ({ page }) => {
@@ -1257,10 +1362,7 @@ test("bouton retour : les kilomètres affichés sont toujours ceux du trajet aff
 for (const [lang, sentence] of [["", "Fermetures des stations connues au 29 décembre 2026 : vérifiez avant de partir."], ["en/", "Station closures known as of 29 December 2026: check before you go."]] as const)
   test(`fermetures de plus de 48 heures : dites sous le calcul, avec leur date ${lang}`, async ({ page }) => {
     let hours = 47;
-    await page.route("**/api/v1/meta", async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...await response.json(), closures_file_time: new Date(Date.parse(cases.now) - hours * 3_600_000).toISOString() } });
-    });
+    await meta(page, () => ({ closures_file_time: hoursAgo(hours) }));
     const note = page.locator("#calcul .closures");
     await open(page, `./${lang}`);
     await expect(page.locator("#calcul dl")).toBeVisible();

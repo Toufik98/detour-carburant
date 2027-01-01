@@ -111,6 +111,8 @@ function renderTrip(opening?: HTMLDetailsElement): view.Model {
   const sign = view.sign(m);
   if ($("verdict").textContent !== sign) $("verdict").textContent = sign;
   $("verdict").dataset.tone = view.verdict(m)?.tone ?? "none";
+  // Rappel près des deux prix saisis : le panneau jaune est alors souvent hors de l'écran.
+  $("rappel").textContent = state.fixed?.by === "hand" ? sign : "";
   swap("calcul", view.cautionNote(source, m) + view.sums(m) + view.closuresNote(source, m));
   swap("encart", view.aside(m));
   swap("route", view.road(m));
@@ -167,6 +169,7 @@ function render(spoken = false): void {
   $("reponse").dataset.phase = source.phase;
   // En panne, la place reste gardée : des prix saisis à la main viendront la remplir.
   if (source.phase === "ready") delete document.documentElement.dataset.link;
+  document.documentElement.toggleAttribute("data-wait", state.checking);
   $("manuel").hidden = source.phase !== "error";
   $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
   if (spoken || (unsaid && source.phase !== "loading")) {
@@ -367,7 +370,8 @@ async function start(): Promise<boolean> {
     // L'âge des prix du lien se compte d'aujourd'hui, même sans l'API ; seul l'exemple se lit à sa date.
     state.now = Date.now();
   }
-  if (!state.stations.some((s) => s.id === link.from)) Object.assign(state, { stations: [], live: false });
+  // Une seule des deux stations connue ne suffit pas : sans l'autre, aucun calcul.
+  if (![link.from, link.to].every((id) => state.stations.some((s) => s.id === id))) Object.assign(state, { stations: [], live: false });
   writeSettings();
   return load(link.department!, () => {
     const from = state.stations.find((s) => s.id === link.from);
@@ -443,6 +447,7 @@ for (const input of Object.values(hand)) {
     state.fixed = none && (linked || state.stations.length) ? linked : { from: from ?? null, to: to ?? null, by: "hand" };
     state.scale = 0;
     render(true);
+    if (state.fixed?.by === "hand") $("rappel").scrollIntoView({ block: "nearest", behavior: "instant" });
   });
 }
 $("formulaire").addEventListener("submit", (event) => event.preventDefault());

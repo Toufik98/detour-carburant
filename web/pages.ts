@@ -106,7 +106,8 @@ ${field("litres", fr ? "Litres" : "Litres", "40", "L")}
 ${field("cout", fr ? "Coût au kilomètre (hypothèse à ajuster)" : "Cost per kilometre (assumption, adjust it)", fr ? "0,20" : "0.20", "€/km")}
 </div></fieldset></form>
 <fieldset id="manuel" class="manual" disabled hidden><legend>${fr ? "Deux prix à la main" : "Two prices by hand"}</legend>
-${field("prix-depart", fr ? "Prix au départ" : "Starting price", "", "€/L")}${field("prix-destination", fr ? "Prix à destination" : "Destination price", "", "€/L")}</fieldset>
+${field("prix-depart", fr ? "Prix au départ" : "Starting price", "", "€/L")}${field("prix-destination", fr ? "Prix à destination" : "Destination price", "", "€/L")}
+<p id="rappel" class="recall" aria-hidden="true"></p></fieldset>
 <div class="actions"><a id="changer" class="button" href="#choisir">${fr ? "Changer de station" : "Change station"}</a>
 <button id="copier" type="button" class="button quiet" hidden>${fr ? "Copier le lien" : "Copy link"}</button></div>
 <p id="lien-etat" class="hint" role="status"></p><input id="lien" class="copy" readonly hidden aria-label="${fr ? "Lien à copier" : "Link to copy"}">

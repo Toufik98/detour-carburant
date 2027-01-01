@@ -260,8 +260,10 @@ export function sign(m: Model): string {
   if (m.obstacle?.side === "link") return m.obstacle.text;
   if (m.obstacle) return (m.obstacle.side === "from" ? t.startBlocked : t.noUse)(m.obstacle.text);
   if (m.state.fixed) return t.waitPrices;
-  if (!m.state.stations.length) return t.waiting;
-  if (m.state.live && !m.state.from) return t.noStart;
+  if (!m.state.stations.length || m.state.checking) return t.waiting;
+  // Sans les prix actuels, rien n'est connu des autres stations : ne rien en dire.
+  if (!m.state.live) return t.waitPrices;
+  if (!m.state.from) return t.noStart;
   if (m.priceFrom === null) return t.noOrigin;
   return m.from?.lat === null ? t.noOriginPosition : t.noNeighbour;
 }
@@ -304,10 +306,11 @@ export function cautionNote(source: Source, m: Model): string {
   return text && `<p class="caution">${text}</p>`;
 }
 const OLD_CLOSURES = 48 * 3_600_000;
-/** Une station a pu fermer depuis le dernier fichier des fermetures. Ne se dit qu'avec un trajet calculé entre deux stations du fichier. */
-function oldClosures({ phase, closuresTime }: Source, m: Model): string {
+/** Une station a pu fermer depuis le dernier fichier des fermetures. Ne se dit qu'avec un trajet calculé entre deux stations du fichier,
+ * même si l'API ne répond plus ensuite : le calcul resté à l'écran vient encore de ces données. */
+function oldClosures({ closuresTime }: Source, m: Model): string {
   const { lang, live, fixed, now } = m.state;
-  if (phase === "error" || !live || fixed?.by === "hand" || !m.result || !closuresTime || now - Date.parse(closuresTime) <= OLD_CLOSURES) return "";
+  if (!live || fixed?.by === "hand" || !m.result || !closuresTime || now - Date.parse(closuresTime) <= OLD_CLOSURES) return "";
   return TEXT[lang].closures(longDate(closuresTime, lang));
 }
 export function closuresNote(source: Source, m: Model): string {
