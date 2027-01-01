@@ -22,7 +22,7 @@ const initial = (): view.State => ({
   from: example.stations[0]!.id, to: example.stations[1]!.id, typed: {}, fixed: null, scale: 0,
 });
 const state = initial();
-const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null, cleared: false };
+const source: view.Source = { phase: "example", fileTime: example.now, stale: false, sample: false, place: null, notice: null, cleared: false, reset: false };
 let department = "26";
 /** Commune affichée dans la liste des départs. */
 let town: { postcode: string; key: string } | null = null;
@@ -36,6 +36,10 @@ let places: Place[] | null = null;
 let shared: Shared | null = null;
 /** Prix du lien ouvert, repris si le visiteur efface ceux qu'il a saisis. */
 let linked: view.State["fixed"] = null;
+/** Kilomètres venus du lien, tant que le visiteur n'y a pas touché : le trajet auquel ils appartiennent. */
+let lent: string | null = null;
+/** Vrai si le visiteur a quitté l'accueil par un lien après avoir changé litres, coût ou carburant. */
+let adjusted = false;
 let request = 0;
 
 const fold = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -161,7 +165,8 @@ function render(spoken = false): void {
   swap("depart", view.origins(state, offered()));
   swap("liste-suite", state.live ? view.listTail(m, here()) : "");
   $("reponse").dataset.phase = source.phase;
-  if (source.phase !== "loading") delete document.documentElement.dataset.link;
+  // En panne, la place reste gardée : des prix saisis à la main viendront la remplir.
+  if (source.phase === "ready") delete document.documentElement.dataset.link;
   $("manuel").hidden = source.phase !== "error";
   $<HTMLAnchorElement>("csv").href = new URL(`departments/${department}/stations.csv`, API).href;
   if (spoken || (unsaid && source.phase !== "loading")) {
@@ -307,7 +312,7 @@ function leaveLink(): void {
   state.fixed = state.stations.length ? null : { from: null, to: null, by: "hand" };
   clearHand();
   source.notice = null;
-  source.cleared = false;
+  source.cleared = source.reset = false;
   if (!state.live) state.now = Date.parse(example.now);
   if (location.hash.includes("f=")) history.replaceState(history.state, "", location.pathname);
 }
@@ -324,16 +329,23 @@ async function start(): Promise<boolean> {
   shown = Math.random();
   history.replaceState({ shown }, "");
   const read = decode(location.hash);
+  const begin = initial();
+  const changed = state.fuel !== begin.fuel || state.litres !== begin.litres || state.perKm !== begin.perKm;
+  if (!shared && changed) adjusted = true;
   shared = read === "broken" ? null : read;
   source.notice = read === "broken" ? t.broken : null;
   source.cleared = false;
-  const left = Object.keys(state.typed);
+  source.reset = !shared && (adjusted || changed);
+  const left = Object.keys(state.typed).filter((key) => key !== lent);
+  lent = null;
   state.fixed = linked = null;
   state.scale = 0;
   clearHand();
   if (!shared) {
     // Comme à l'ouverture de la page : rien ne reste du trajet d'avant, même si l'API ne répond plus.
-    Object.assign(state, initial());
+    Object.assign(state, begin);
+    adjusted = false;
+    if (source.reset) unsaid = true;
     source.fileTime = example.now;
     town = null;
     picked = aimed = home = false;
@@ -348,6 +360,7 @@ async function start(): Promise<boolean> {
   // Le lien dit tout de son trajet : ses kilomètres, ou aucun.
   const key = view.pairKey(state);
   state.typed = link.km === null ? {} : { [key]: link.km };
+  if (link.km !== null) lent = key;
   if (left.some((old) => old !== key)) source.cleared = unsaid = true;
   if (link.seen) {
     state.fixed = linked = { ...link.seen, by: "link" };
@@ -378,6 +391,7 @@ function writeSettings(): void {
 // ------------------------------------------------------------------ réglages
 function typeKm(value: number): void {
   state.typed[view.pairKey(state)] = value;
+  lent = null;
   if (!source.cleared) return;
   source.cleared = false;
   swap("etat", view.status(source, view.model(state)));
@@ -415,6 +429,7 @@ for (const [name, message] of [["litres", t.badLitres], ["perKm", t.badCost]] as
     if (value === null) return;
     state[name] = value;
     state.scale = 0;
+    source.reset = false;
     render(true);
   });
 }
@@ -448,6 +463,7 @@ document.addEventListener("click", (event) => {
     $("verdict").focus({ preventScroll: true });
     void retry().then((done) => { if (!done) retryButton()?.focus(); });
   }
+  if (button.dataset.action === "hand") hand.from.focus();
   if (button.dataset.action === "current") {
     const { from, to } = state;
     leaveLink();

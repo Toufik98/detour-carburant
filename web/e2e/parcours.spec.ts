@@ -64,7 +64,9 @@ for (const lang of ["", "en/"]) {
 test("D2, calcul à la main quand l'API est arrêtée, puis reprise", async ({ page }) => {
   await page.route("**/api/**", (route) => route.abort());
   await page.goto("./");
-  await expect(page.locator("#etat")).toContainText("Prix indisponibles. Vous pouvez saisir deux prix à la main.");
+  await expect(page.locator("#etat")).toContainText("Prix indisponibles. Réessayer Saisir deux prix à la main");
+  await page.getByRole("button", { name: "Saisir deux prix à la main" }).click();
+  await expect(page.getByLabel("Prix au départ")).toBeFocused();
   await expect(page.locator("#etat")).toContainText("Exemple aux prix du 31 décembre 2026 à 11:40");
   await expect(verdict(page)).toHaveText("Rentable sous 7,8 km de détour");
   await page.getByLabel("Prix au départ").fill("1,90");
@@ -579,6 +581,24 @@ for (const width of [360, 768, 1440]) for (const lang of ["", "en/"]) test(`M1, 
     await page.goto("about:blank");
     await open(page, `./${lang}${link}`);
     await page.waitForTimeout(200);
+    expect(await page.evaluate(() => (window as unknown as { shift: number }).shift), link).toBeLessThan(0.1);
+  }
+});
+
+for (const [width, height] of [[360, 640], [390, 844], [768, 900], [1440, 900]] as const) for (const lang of ["", "en/"]) test(`D1, une panne ne déplace pas la page, ${width} px ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  await page.addInitScript(() => {
+    Object.assign(window, { shift: 0 });
+    new PerformanceObserver((list) => { for (const e of list.getEntries() as (PerformanceEntry & { value: number })[]) (window as unknown as { shift: number }).shift += e.value; }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.route("**/api/v1/**", async (route) => { await new Promise((done) => setTimeout(done, 400)); await route.fulfill({ status: 503, json: {} }); });
+  const seen = "&p=1905-1859&d=2026-12-31T11:40&u=2026-12-29T10:54:02Z~2026-12-30T23:01:00Z";
+  for (const link of ["", LINK, from("26000013", "26000014"), from("26500004", "26000016"), from("26500004", "26000016", seen), from("26500004", "26000016", `&km=12${seen}`)]) {
+    await page.goto("about:blank");
+    await page.goto(`./${lang}${link}`);
+    await expect(page.locator("#reponse")).toHaveAttribute("data-phase", "error");
+    await page.waitForTimeout(200);
+    await expect(page.locator("#manuel")).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { shift: number }).shift), link).toBeLessThan(0.1);
   }
 });
@@ -1202,14 +1222,28 @@ test("bouton retour : les kilomètres affichés sont toujours ceux du trajet aff
   const [first, second] = [from(BEAUSSET, PRADEAUX, "&km=20"), from(BEAUSSET, SANARY)];
   await open(page, first);
   await expect(km(page)).toHaveValue("20");
+  // Le visiteur n'a rien saisi : les kilomètres du premier lien partent sans rien annoncer.
+  const silent = async () => {
+    await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol");
+    await ready(page);
+    await expect(km(page)).not.toHaveValue("20");
+    await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
+    await expect(page.locator("#etat")).not.toContainText(CLEARED[""]);
+  };
   await page.evaluate((hash) => { location.hash = hash; }, second);
-  await cleared(page, "", "20");
+  await silent();
   // Le lien précédent porte ses propres kilomètres : ce n'est pas une saisie restaurée.
   await page.goBack();
   await expect(page.locator(".totem-to")).toContainText("ZAC DES PRADEAUX");
   await expect(km(page)).toHaveValue("20");
   await page.goForward();
-  await cleared(page, "", "20");
+  await silent();
+  // Kilomètres du lien modifiés par le visiteur : leur perte est dite.
+  await page.goBack();
+  await expect(km(page)).toHaveValue("20");
+  await km(page).fill("21");
+  await page.goForward();
+  await cleared(page, "", "21");
   // Depuis une autre page.
   await km(page).fill("9");
   await page.goto("./methode/");
@@ -1218,6 +1252,38 @@ test("bouton retour : les kilomètres affichés sont toujours ceux du trajet aff
   await expect(page.locator(".totem-to")).toContainText("255 Rte de Bandol");
   if (await km(page).inputValue() === "9") await expect(page.locator("#curseur")).toHaveClass(/typed/);
   else await expect(page.locator("#note-km")).toHaveText(/^Minimum/);
+});
+
+const RESET = { "": "Litres, coût et carburant sont revenus à leurs valeurs de départ.", "en/": "Litres, cost and fuel are back to their starting values." } as const;
+for (const lang of ["", "en/"] as const) test(`retour à l'accueil : réglages remis au départ, et dit ${lang}`, async ({ page }) => {
+  const state = page.locator("#etat");
+  const go = (hash: string) => page.evaluate((value) => { location.hash = value; }, hash);
+  await open(page, `./${lang}`);
+  await expect(state).not.toContainText(RESET[lang]);
+  // Un lien ordinaire, puis le retour : rien n'a changé, rien à dire.
+  await go(from("26000005", "26000014"));
+  await expect(page.locator(".totem-from")).not.toContainText("362 rue Faventines");
+  await page.goBack();
+  await expect(page.locator(".totem-from")).toContainText("362 rue Faventines");
+  await ready(page);
+  await expect(state).not.toContainText(RESET[lang]);
+  // Réglages du visiteur, perdus en passant par un lien qui a ceux de départ.
+  await page.locator("#litres").fill("55");
+  await go(from("26000005", "26000014"));
+  await expect(page.locator("#litres")).toHaveValue("40");
+  await expect(state).not.toContainText(RESET[lang]);
+  await page.goBack();
+  await expect(state).toContainText(RESET[lang]);
+  await expect(page.locator("#annonce")).toContainText(RESET[lang].replace(/\.$/, ""));
+  // Dite jusqu'au prochain réglage.
+  await page.locator("#litres").fill("50");
+  await expect(state).not.toContainText(RESET[lang]);
+  // Réglages venus du lien : ils changent aussi sous les yeux du visiteur.
+  await go(from("26000005", "26000014").replace("k=0.20", "k=0.30"));
+  await page.goBack();
+  await expect(state).toContainText(RESET[lang]);
+  await page.locator('[name=carburant][value=E10]').check();
+  await expect(state).not.toContainText(RESET[lang]);
 });
 
 /** Verdict d'un trajet moins cher, au coût non nul. S : seuil. V : aller-retour à vol d'oiseau. K : kilomètres saisis, au clavier, au curseur ou par un lien.

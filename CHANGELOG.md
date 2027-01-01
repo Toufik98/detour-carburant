@@ -1,5 +1,10 @@
 # Changements
 
+## 1.0.5
+- API en panne : la page ne se déplace presque plus. « Deux prix à la main » est sous les réglages, et un bouton y mène depuis le haut de la page.
+- D'un lien à l'autre : la page ne dit plus que des kilomètres saisis sont effacés quand ils venaient du lien.
+- Retour à l'accueil après un lien : la page dit que litres, coût et carburant sont revenus à leurs valeurs de départ.
+
 ## 1.0.4
 - Liens partagés : image d'aperçu en français et en anglais, avec l'exemple daté de la page d'accueil.
 - Moteurs de recherche : plan de site et données structurées, avec la source et sa licence.

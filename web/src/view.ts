@@ -378,7 +378,7 @@ export function spoken(m: Model): string {
 /** Annonce après une saisie ou un choix : la phrase, puis l'âge de chaque prix et ce qui le rend douteux. */
 export function announced(source: Source, m: Model): string {
   const { lang, fuel, now } = m.state;
-  const warning = [source.cleared ? TEXT[lang].cleared : "", heading(m), caution(source, m)].filter(Boolean);
+  const warning = [source.reset ? TEXT[lang].reset : "", source.cleared ? TEXT[lang].cleared : "", heading(m), caution(source, m)].filter(Boolean);
   if (m.obstacle) return sentences(sign(m), ...warning);
   const ages = (["from", "to"] as const).flatMap((side) => {
     const station = m[side];
@@ -509,6 +509,8 @@ export interface Source {
   notice: string | null;
   /** Des kilomètres saisis pour un autre trajet viennent d'être effacés. */
   cleared: boolean;
+  /** Le retour à l'accueil vient de remettre litres, coût et carburant à leurs valeurs de départ. */
+  reset: boolean;
 }
 
 export function status(source: Source, m: Model): string {
@@ -529,7 +531,7 @@ export function status(source: Source, m: Model): string {
     // Prix du lien trop anciens : le bouton est déjà sous le verdict.
     if (m.obstacle?.side !== "link") text += ` ${button("current", t.useCurrent)}`;
   }
-  if (source.phase === "error") text = `<strong>${fixed?.by === "link" ? "" : `${t.error(source.place && escape(source.place))} `}${t.byHand}</strong> ${button("retry", t.retry)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
-  const notice = [source.notice, source.cleared && t.cleared].filter(Boolean).join(" ");
+  if (source.phase === "error") text = `${fixed?.by === "link" ? "" : `<strong>${t.error(source.place && escape(source.place))}</strong> `}${button("retry", t.retry)} ${button("hand", t.byHand)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
+  const notice = [source.notice, source.reset && t.reset, source.cleared && t.cleared].filter(Boolean).join(" ");
   return text + (notice ? ` <span class="notice">${notice}</span>` : "");
 }

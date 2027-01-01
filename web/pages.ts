@@ -83,7 +83,7 @@ export function home(lang: Lang, stations: Station[], now: string): string {
   const t = TEXT[lang];
   const state: view.State = { lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(now), live: false, stations, from: stations[0]!.id, to: stations[1]!.id, typed: {}, fixed: null, scale: 0 };
   const m = view.model(state);
-  const source: view.Source = { phase: "example", fileTime: now, stale: false, sample: false, place: null, notice: null, cleared: false };
+  const source: view.Source = { phase: "example", fileTime: now, stale: false, sample: false, place: null, notice: null, cleared: false, reset: false };
   const km = (m.km! / 1000).toFixed(1);
   const body = `<noscript><p class="noscript">${fr
     ? "Sans JavaScript, cette page montre un exemple daté. Le calcul : litres × écart de prix, moins kilomètres × coût au kilomètre."
@@ -91,8 +91,6 @@ export function home(lang: Lang, stations: Station[], now: string): string {
 <div class="layout">
 <section id="reponse" class="answer" aria-label="${fr ? "Réponse" : "Answer"}">
 <p id="etat" class="status" role="status">${view.status(source, m)}</p>
-<fieldset id="manuel" class="manual" disabled hidden><legend>${fr ? "Deux prix à la main" : "Two prices by hand"}</legend>
-${field("prix-depart", fr ? "Prix au départ" : "Starting price", "", "€/L")}${field("prix-destination", fr ? "Prix à destination" : "Destination price", "", "€/L")}</fieldset>
 <div id="totems" class="totems">${view.totems(m)}</div>
 <div class="sign"><p id="verdict" tabindex="-1" data-tone="${view.verdict(m)!.tone}">${view.sign(m)}</p></div>
 <div id="calcul" class="sums">${view.sums(m)}</div>
@@ -107,6 +105,8 @@ ${field("km", fr ? "Kilomètres en plus, aller-retour" : "Extra kilometres, roun
 ${field("litres", fr ? "Litres" : "Litres", "40", "L")}
 ${field("cout", fr ? "Coût au kilomètre (hypothèse à ajuster)" : "Cost per kilometre (assumption, adjust it)", fr ? "0,20" : "0.20", "€/km")}
 </div></fieldset></form>
+<fieldset id="manuel" class="manual" disabled hidden><legend>${fr ? "Deux prix à la main" : "Two prices by hand"}</legend>
+${field("prix-depart", fr ? "Prix au départ" : "Starting price", "", "€/L")}${field("prix-destination", fr ? "Prix à destination" : "Destination price", "", "€/L")}</fieldset>
 <div class="actions"><a id="changer" class="button" href="#choisir">${fr ? "Changer de station" : "Change station"}</a>
 <button id="copier" type="button" class="button quiet" hidden>${fr ? "Copier le lien" : "Copy link"}</button></div>
 <p id="lien-etat" class="hint" role="status"></p><input id="lien" class="copy" readonly hidden aria-label="${fr ? "Lien à copier" : "Link to copy"}">
