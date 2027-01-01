@@ -1,5 +1,11 @@
 # Changements
 
+## Non publié
+- Fichier du producteur lisible mais vidé (fermetures, ruptures, positions, communes, dates de prix ou identifiants), ou qui annonce d'un coup plus de 150 % des fermetures ou des ruptures connues : il est refusé et le dernier bon reste en service. L'autre fichier continue d'avancer.
+- API : `sources`, dans `/api/v1/meta`, donne la date et l'état des prix et des fermetures.
+- Import : `--accept` prend un fichier refusé, si le producteur a vraiment changé.
+- Import : un seul à la fois, retour en arrière compris. Le second s'arrête aussitôt et le dit.
+
 ## 1.0.5
 - Fichier des fermetures en panne chez le producteur : les prix continuent d'avancer, avec les dernières fermetures reçues. Passé 48 heures, le résultat donne leur date, même si l'API tombe ensuite, tant que le calcul reste affiché.
 - API en panne : la page ne se déplace presque plus. « Deux prix à la main » est sous les réglages, et un bouton y mène depuis le haut de la page. Le résultat est rappelé à côté des deux prix pendant la saisie.

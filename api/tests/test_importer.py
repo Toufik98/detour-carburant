@@ -1,6 +1,8 @@
 """Import : règles D5 à D10, archive hostile, pannes, répétition, bascule et retour en arrière."""
 import io
+import itertools
 import json
+import re
 import time
 import zipfile
 from datetime import timedelta
@@ -9,7 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import NOW, feed
 
-from app import importer
+from app import features, importer
 
 REFERENCE = json.loads(Path(__file__).with_name("reference").joinpath("attendus.json").read_text())
 
@@ -93,7 +95,7 @@ def test_twice_without_change(client, data, producer):
     assert (data / "current").resolve() != first and content(data / "current") == before
     assert meta["checked_at"] == "2026-12-31T11:40:36+00:00" and meta["file_time"] == "2026-12-31T11:40:36+01:00"
     importer.publish(data, NOW)
-    assert len(list(data.glob("[0-9]*Z"))) == 2 and not list(data.glob("*.partial"))
+    assert len(list(data.glob("[0-9]*Z"))) == 2 and not list(data.glob("*.local"))
 
 
 def test_damaged_archive_is_downloaded_again(client, data, producer):
@@ -129,7 +131,7 @@ def test_bad_source_keeps_the_snapshot(raw, client, data, producer):
     with pytest.raises((ValueError, zipfile.BadZipFile, importer.expat.ExpatError)):
         importer.publish(data, NOW)
     assert (data / "current").resolve() == before and content(before) == files
-    assert not list(data.glob("*.partial"))
+    assert not list(data.glob("*.local"))
     assert client.get("/api/v1/departments/26/stations").status_code == 200
 
 
@@ -167,7 +169,9 @@ def test_bad_daily_file_does_not_hold_prices_back(bad, client, data, producer, s
     for _ in range(3):  # deux instantanés gardés : le bon fichier doit passer de l'un à l'autre
         meta = importer.publish(data, NOW + timedelta(hours=1))
         assert (meta["file_time"], meta["closures_file_time"]) == ("2026-12-31T12:40:36+01:00", "2026-12-31T11:40:36+01:00")
-        assert meta["sources"]["quotidien"] == good["sources"]["quotidien"] | {"http": "repris"} and daily_archive(data) == kept
+        source = meta["sources"]["quotidien"]
+        assert source == good["sources"]["quotidien"] | {key: source[key] for key in ("http", "status", "problem")}
+        assert (source["http"], source["status"]) == ("repris", "unavailable") and source["problem"] and daily_archive(data) == kept
         journal = capsys.readouterr().err.splitlines()
         assert len(journal) == 1 and journal[0].startswith("quotidien du producteur inutilisable (")
         assert "fermetures du fichier du 2026-12-31T11:40:36+01:00" in journal[0]
@@ -233,7 +237,182 @@ def test_bad_daily_file_without_a_good_one_stops_the_import(bad, data, producer,
     break_daily(producer, bad)
     with pytest.raises(errors):
         importer.publish(data, NOW)
-    assert (data / "current").resolve() == before and not list(data.glob("*.partial"))
+    assert (data / "current").resolve() == before and not list(data.glob("*.local"))
+
+
+def without(pattern: bytes, by: bytes = b"", every: int = 1):
+    """Le même fichier, avec une occurrence du motif sur « every » remplacée."""
+    def edit(xml: bytes) -> bytes:
+        seen = itertools.count()
+        return re.sub(pattern, lambda found: found.expand(by) if next(seen) % every == 0 else found[0], xml)
+    return edit
+
+
+CLOSED = without(rb"</pdv>", b'<fermeture type="T" debut="2026-12-30 08:00:00" fin=""/></pdv>', 2)
+OUT = b"".join(rb'<rupture \1nom="%s"\2' % fuel.encode() for fuel in importer.FUELS)
+OTHER_IDS = without(rb'(<pdv [^>]*?)id="(\d{5})', rb'\1id="9\2')
+# Bien formés, avec toutes leurs stations et tous leurs prix : aucun contrôle absolu ne les voit.
+EMPTIED = {
+    "fermetures absentes": ("quotidien", without(rb"<fermeture[^>]*/>"), "fermetures"),
+    "fermetures sans date": ("quotidien", without(rb'(<fermeture[^>]*?)debut="[^"]*"', rb'\1debut=""'), "fermetures"),
+    "quotidien, autres identifiants": ("quotidien", OTHER_IDS, "identifiants"),
+    "ruptures absentes": ("instantane", without(rb"<rupture[^>]*/>"), "ruptures"),
+    "ruptures sans date": ("instantane", without(rb'(<rupture[^>]*?)debut="[^"]*"', rb'\1debut=""'), "ruptures"),
+    "positions absentes": ("instantane", without(rb'latitude="[^"]*"', b'latitude=""'), "positions"),
+    "une position sur dix absente": ("instantane", without(rb'latitude="[^"]*"', b'latitude=""', 10), "positions"),
+    "communes absentes": ("instantane", without(rb"<ville>.*?</ville>", b"<ville> </ville>"), "communes"),
+    "instantané, autres identifiants": ("instantane", OTHER_IDS, "identifiants"),
+    "prix sans date": ("instantane", without(rb'maj="[^"]*"', b'maj=""'), "prix datés"),
+    "un prix sur deux sans date": ("instantane", without(rb'maj="[^"]*"', b'maj=""', 2), "prix datés"),
+    "faux pic de fermetures": ("quotidien", CLOSED, "fermetures"),
+    "faux pic de ruptures": ("instantane", without(rb"<rupture ([^>]*?)nom=\"[^\"]*\"([^>]*/>)", OUT), "ruptures"),
+}
+LATER = NOW + timedelta(hours=1)
+
+
+def deliver(producer, name: str, edit) -> None:
+    producer.archives[importer.FEEDS[name]] = importer.pack(edit(feed(name)))
+
+
+@pytest.mark.parametrize(("name", "edit", "fact"), EMPTIED.values(), ids=EMPTIED)
+def test_emptied_file_is_refused(name, edit, fact, client, data, producer, station, capsys, monkeypatch):
+    """La copie en service reste, l'autre fichier avance, et le refus se voit : journal, bilan, état et âge dans l'API."""
+    good, kept = json.loads((data / "current/meta.json").read_text()), (data / f"current/sources/{name}.zip").read_bytes()
+    other = "quotidien" if name == "instantane" else "instantane"
+    deliver(producer, name, edit)
+    deliver(producer, other, without(b'fin="2027-01-04', b'fin="2027-01-09') if other == "quotidien" else without(b'valeur="1.938"', b'valeur="1.937"'))
+    producer.modified = "Thu, 31 Dec 2026 11:40:36 GMT"
+    capsys.readouterr()
+    for _ in range(3):
+        meta = importer.publish(data, LATER)
+        source, journal = meta["sources"][name], capsys.readouterr().err.splitlines()
+        assert source["status"] == "refused" and source["sha256"] == good["sources"][name]["sha256"] and source["etag"] == good["sources"][name]["etag"]
+        assert (data / f"current/sources/{name}.zip").read_bytes() == kept and meta["sources"][other]["status"] == "ok"
+        assert len(journal) == 1 and journal[0].startswith(f"{name} refusé ({fact} : ") and f"--accept {name}" in journal[0]
+    assert station("18350003", "18")["closure"]["until"][:10] == ("2027-01-09" if other == "quotidien" else "2027-01-04")
+    assert station("6670007", "06")["fuels"]["Gazole"]["price"] == (1.938 if other == "quotidien" else 1.937)
+    answer, first, second = client.get("/api/v1/meta").json(), "2026-12-31T10:40:36Z", "2026-12-31T11:40:36Z"
+    public = {"instantane": "prices", "quotidien": "closures"}
+    assert answer["sources"] == {public[name]: {"checked_at": first, "status": "refused"}, public[other]: {"checked_at": second, "status": "ok"}}
+    assert (answer["file_time"], answer["closures_file_time"])[name == "quotidien"] == "2026-12-31T11:40:36+01:00"
+    # Des prix non vérifiés depuis deux heures se signalent ; des fermetures anciennes ont leur propre date.
+    monkeypatch.setattr(features, "now", lambda: NOW + timedelta(hours=2, minutes=30))
+    assert client.get("/health").json()["data"]["stale"] is (name == "instantane")
+    deliver(producer, name, lambda xml: xml)
+    assert importer.publish(data, LATER)["sources"][name]["status"] == "ok" and not capsys.readouterr().err
+
+
+def test_usual_changes_are_accepted(client, data, producer, capsys):
+    """Plus que ce qu'un jour a changé en décembre 2026 : deux stations parties, une fermeture sur quatre, une rupture sur trois."""
+    def gone(xml):
+        return re.sub(rb'<pdv [^>]*?id="(26000018|7000003|65110003)".*?</pdv>', b"", xml, flags=re.DOTALL)
+    deliver(producer, "instantane", lambda xml: without(rb"<rupture[^>]*/>", every=3)(gone(xml)))
+    deliver(producer, "quotidien", lambda xml: without(rb"<fermeture[^>]*/>", every=4)(gone(xml)))
+    capsys.readouterr()
+    meta = importer.publish(data, LATER)
+    assert {source["status"] for source in meta["sources"].values()} == {"ok"} and not capsys.readouterr().err
+
+
+def closures(count: int):
+    """Le quotidien avec exactement ce nombre de stations fermées."""
+    def edit(xml: bytes) -> bytes:
+        seen = itertools.count()
+        return re.sub(rb"</pdv>", lambda found: b'<fermeture type="T" debut="2026-12-30 08:00:00" fin=""/></pdv>' if next(seen) < count else found[0],
+                      re.sub(rb"<fermeture[^>]*/>", b"", xml))
+    return edit
+
+
+def test_good_file_is_taken_right_after_a_false_peak(client, data, producer, monkeypatch):
+    """20 fermetures, 86 à tort, puis 21 et 19 : le pic n'entre pas, il ne fait donc pas refuser les bons fichiers suivants."""
+    deliver(producer, "quotidien", closures(20))
+    accept(monkeypatch, "quotidien")
+    found = []
+    for count in (86, 21, 19):
+        deliver(producer, "quotidien", closures(count))
+        found.append(importer.publish(data, LATER)["sources"]["quotidien"]["status"])
+    assert found == ["refused", "ok", "ok"]
+
+
+@pytest.mark.parametrize("peak", [20, 24, 30])
+def test_no_accepted_rise_blocks_the_return_to_normal(peak, client, data, producer, monkeypatch):
+    """Ni la plus forte hausse admise, suivie de la plus forte baisse vue en un jour, 7 %."""
+    deliver(producer, "quotidien", closures(20))
+    accept(monkeypatch, "quotidien")
+    for count in (peak, 18):
+        deliver(producer, "quotidien", closures(count))
+        assert importer.publish(data, LATER)["sources"]["quotidien"]["status"] == "ok"
+
+
+def test_rise_just_above_the_limit_is_refused(client, data, producer, monkeypatch, capsys):
+    deliver(producer, "quotidien", closures(20))
+    accept(monkeypatch, "quotidien")
+    deliver(producer, "quotidien", closures(31))
+    assert importer.publish(data, LATER)["sources"]["quotidien"]["status"] == "refused"
+    assert "fermetures : 31 pour 20 en service, au plus 150 % attendus" in capsys.readouterr().err
+
+
+def test_closures_come_back_after_none(client, data, producer, monkeypatch):
+    """Un vrai zéro accepté à la main ne fait pas refuser les fermetures suivantes."""
+    deliver(producer, "quotidien", closures(0))
+    accept(monkeypatch, "quotidien")
+    deliver(producer, "quotidien", closures(20))
+    assert importer.publish(data, LATER)["sources"]["quotidien"]["status"] == "ok"
+
+
+def test_ordinary_day_is_taken(client, data, producer, capsys):
+    """3 % de prix datés en moins : autant que le plus mauvais écart mesuré sur un mois."""
+    deliver(producer, "instantane", without(rb'maj="[^"]*"', b'maj=""', 34))
+    capsys.readouterr()
+    assert importer.publish(data, LATER)["sources"]["instantane"]["status"] == "ok" and not capsys.readouterr().err
+
+
+def accept(monkeypatch, *names: str) -> None:
+    monkeypatch.setattr("sys.argv", ["importer", "--accept", *names])
+    importer.main()
+
+
+def test_refusal_can_be_lifted(client, data, producer, capsys, monkeypatch):
+    """Le producteur a vraiment changé : la commande prend le fichier nommé, et lui seul. Il sert ensuite de référence."""
+    deliver(producer, "quotidien", without(rb"<fermeture[^>]*/>"))
+    deliver(producer, "instantane", without(rb"<rupture[^>]*/>"))
+    importer.publish(data, LATER)
+    capsys.readouterr()
+    accept(monkeypatch, "quotidien")
+    said = capsys.readouterr()
+    assert "quotidien accepté malgré fermetures : 0" in said.err and "instantane refusé (ruptures" in said.err
+    assert json.loads(said.out)["status"] == {"instantane": "refused", "quotidien": "ok"}
+    meta = importer.publish(data, LATER)
+    assert meta["sources"]["quotidien"]["status"] == "ok" and meta["sources"]["instantane"]["status"] == "refused"
+    for names in ((), ("tout",), ("quotidien", "instantane")):
+        with pytest.raises(SystemExit):
+            accept(monkeypatch, *names)
+
+
+def test_accepting_does_not_lift_the_other_checks(client, data, producer, monkeypatch):
+    producer.archives["instantane_ruptures"] = HTML
+    with pytest.raises(zipfile.BadZipFile):
+        accept(monkeypatch, "instantane")
+    producer.archives["instantane_ruptures"] = importer.pack(FEED)
+    producer.archives["jour"] = HTML
+    accept(monkeypatch, "quotidien")
+    assert json.loads((data / "current/meta.json").read_text())["sources"]["quotidien"]["status"] == "unavailable"
+
+
+@pytest.mark.parametrize(("http", "expected"), [(200, "2026-12-31T10:40:36Z"), ("repris", None)])
+def test_snapshot_written_before_the_dates_by_source(http, expected, client, data, producer):
+    """Un instantané de la 1.0.5 : la date de l'import vaut pour chaque source, sauf pour un quotidien déjà repris."""
+    file = data / "current/meta.json"
+    found = json.loads(file.read_text())
+    for source in found["sources"].values():
+        for key in ("checked_at", "status", "problem"):
+            source.pop(key, None)
+    found["sources"]["quotidien"]["http"] = http
+    file.write_text(json.dumps(found))
+    wanted = {"checked_at": expected, "status": "unavailable" if http == "repris" else "ok"}
+    assert client.get("/api/v1/meta").json()["sources"] == {"prices": {"checked_at": "2026-12-31T10:40:36Z", "status": "ok"}, "closures": wanted}
+    producer.archives["jour"] = HTML
+    importer.publish(data, LATER)
+    assert client.get("/api/v1/meta").json()["sources"]["closures"] == {"checked_at": expected, "status": "unavailable"}
 
 
 @pytest.mark.parametrize("daily", [None, HTML], ids=["quotidien bon", "quotidien mauvais"])
