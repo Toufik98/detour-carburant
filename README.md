@@ -83,3 +83,5 @@ La commande vérifie d'abord l'empreinte des archives gardées. L'import suivant
 ## Diagnostiquer
 
 `docker compose ps`, puis `docker compose logs`. `stale` passe à vrai deux heures après la dernière vérification réussie. L'import affiche une ligne de bilan, ou l'erreur qui l'a arrêté.
+
+Si le fichier quotidien est en panne, l'import garde celui en service et publie les prix neufs. Le journal le dit : « quotidien du producteur inutilisable », et `"quotidien": "repris"` dans le bilan. `stale` reste faux : c'est `closures_file_time`, dans `/api/v1/meta`, qui donne l'âge des fermetures. Sans bon quotidien en service, ou si l'instantané est mauvais, l'import échoue.

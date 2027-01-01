@@ -3,8 +3,9 @@
   python -m app.importer                    import
   python -m app.importer --restore [nom]    remet en service l'autre instantané gardé, après contrôle
 
-Une erreur, quelle qu'elle soit, laisse en service l'instantané précédent. L'instantané garde les
-archives reçues : une réponse 304 le reconstruit à partir d'elles, avec les règles et l'heure du moment.
+Une erreur laisse en service l'instantané précédent. L'instantané garde les archives reçues : une réponse
+304 le reconstruit à partir d'elles, avec les règles et l'heure du moment. Seule exception : un quotidien
+en panne, qui n'apporte que les fermetures, est remplacé par celui en service ; les prix avancent.
 """
 import csv
 import fcntl
@@ -47,17 +48,22 @@ RECENT_SHORTAGE = timedelta(days=30)
 
 
 # ------------------------------------------------------------------ téléchargement
+def in_service(name: str, previous: Path) -> tuple[bytes, dict] | None:
+    """Archive de l'instantané en service et sa provenance, si elle est intacte et vient du producteur."""
+    kept = previous / "sources" / f"{name}.zip"
+    if not (previous / "meta.json").exists() or not kept.exists():
+        return None
+    raw, known = kept.read_bytes(), json.loads((previous / "meta.json").read_text())["sources"][name]
+    return None if known["http"] is None or digest(raw) != known["sha256"] else (raw, known)
+
+
 def fetch(name: str, previous: Path) -> tuple[bytes, dict]:
     """Archive et sa provenance. Sans changement chez le producteur, celles de l'instantané en service."""
     source = os.environ.get("SOURCE_URL") or SOURCE
     if source == "sample":
         raw = pack(Path(__file__).with_name("sample").joinpath(f"{name}.xml").read_bytes())
         return raw, {"etag": None, "last_modified": "Thu, 31 Dec 2026 10:40:36 GMT", "sha256": digest(raw), "http": None}
-    kept, known = previous / "sources" / f"{name}.zip", {}
-    if (previous / "meta.json").exists() and kept.exists():
-        known = json.loads((previous / "meta.json").read_text())["sources"][name]
-        if known["http"] is None or digest(kept.read_bytes()) != known["sha256"]:
-            known = {}
+    kept, known = in_service(name, previous) or (b"", {})
     url = f"{source}/{FEEDS[name]}"
     headers = {"User-Agent": "open-data-import/1.0"}
     if known.get("etag"):
@@ -70,7 +76,7 @@ def fetch(name: str, previous: Path) -> tuple[bytes, dict]:
             if response.url.split("/")[:3] != url.split("/")[:3]:
                 raise ValueError(f"{name} : redirection vers un autre site")
             raw = bytearray()
-            while chunk := response.read(65536):
+            while chunk := response.read1(65536):  # read attendrait 65 536 octets, sans regarder l'heure
                 raw += chunk
                 if len(raw) > MAX_ARCHIVE or time.monotonic() > deadline:
                     raise ValueError(f"{name} : téléchargement trop gros ou trop long")
@@ -81,7 +87,7 @@ def fetch(name: str, previous: Path) -> tuple[bytes, dict]:
                                 "last_modified": response.headers.get("Last-Modified"), "sha256": digest(raw)}
     except urllib.error.HTTPError as error:
         if error.code == 304 and known:
-            return kept.read_bytes(), known | {"http": 304}
+            return kept, known | {"http": 304}
         raise
 
 
@@ -136,6 +142,30 @@ def parse(raw: bytes) -> list[dict]:
                 reader.Parse(chunk)
         reader.Parse(b"", True)
     return stations
+
+
+def published(source: dict) -> str | None:
+    return source["last_modified"] and parsedate_to_datetime(source["last_modified"]).astimezone(PARIS).isoformat()
+
+
+def read_daily(previous: Path, minimum: int) -> tuple[bytes, dict, list[dict]]:
+    """Quotidien du producteur ou, s'il est en panne, celui en service. Sa provenance reste celle du bon fichier :
+    le passage suivant redemande donc le fichier avec le bon ETag."""
+    try:
+        raw, source = fetch("quotidien", previous)
+        stations = parse(raw)
+        if len(stations) < minimum:
+            raise ValueError(f"fichier incomplet : {len(stations)} stations dans le quotidien")
+        published(source)  # une date illisible rend aussi le fichier mauvais
+    except Exception as error:
+        kept = in_service("quotidien", previous)
+        if not kept:
+            raise
+        raw, source = kept[0], kept[1] | {"http": "repris"}
+        stations = parse(raw)
+        print(f"quotidien du producteur inutilisable ({type(error).__name__} : {clean(str(error))}) : fermetures du fichier du "
+              f"{published(source)} gardées, nouvel essai au prochain passage", file=sys.stderr)
+    return raw, source, stations
 
 
 def moment(text: str | None) -> datetime | None:
@@ -317,14 +347,13 @@ def table(stations: list[dict]) -> str:
 
 def write(folder: Path, previous: Path, now: datetime) -> dict:
     sample = os.environ.get("SOURCE_URL") == "sample"
+    minimum = (100, 400) if sample else (MIN_STATIONS, MIN_PRICES)
     archives, sources = {}, {}
-    for name in FEEDS:
-        archives[name], sources[name] = fetch(name, previous)
-    stations, summary = build(parse(archives["instantane"]), parse(archives["quotidien"]), now,
-                              (100, 400) if sample else (MIN_STATIONS, MIN_PRICES))
-    published = {name: source["last_modified"] and parsedate_to_datetime(source["last_modified"])
-                 .astimezone(PARIS).isoformat() for name, source in sources.items()}
-    meta = {"file_time": published["instantane"], "closures_file_time": published["quotidien"],
+    archives["instantane"], sources["instantane"] = fetch("instantane", previous)
+    snapshot = parse(archives["instantane"])
+    archives["quotidien"], sources["quotidien"], daily = read_daily(previous, minimum[0])
+    stations, summary = build(snapshot, daily, now, minimum)
+    meta = {"file_time": published(sources["instantane"]), "closures_file_time": published(sources["quotidien"]),
             "checked_at": now.astimezone(UTC).isoformat(timespec="seconds"), "sample": sample, **summary, "sources": sources}
 
     def dump(path: str, value) -> None:

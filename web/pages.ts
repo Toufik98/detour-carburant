@@ -83,7 +83,7 @@ export function home(lang: Lang, stations: Station[], now: string): string {
   const t = TEXT[lang];
   const state: view.State = { lang, fuel: "Gazole", litres: 40_000, perKm: 200, now: Date.parse(now), live: false, stations, from: stations[0]!.id, to: stations[1]!.id, typed: {}, fixed: null, scale: 0 };
   const m = view.model(state);
-  const source: view.Source = { phase: "example", fileTime: now, stale: false, sample: false, place: null, notice: null, cleared: false };
+  const source: view.Source = { phase: "example", fileTime: now, closuresTime: null, stale: false, sample: false, place: null, notice: null, cleared: false, reset: false };
   const km = (m.km! / 1000).toFixed(1);
   const body = `<noscript><p class="noscript">${fr
     ? "Sans JavaScript, cette page montre un exemple daté. Le calcul : litres × écart de prix, moins kilomètres × coût au kilomètre."
@@ -91,8 +91,6 @@ export function home(lang: Lang, stations: Station[], now: string): string {
 <div class="layout">
 <section id="reponse" class="answer" aria-label="${fr ? "Réponse" : "Answer"}">
 <p id="etat" class="status" role="status">${view.status(source, m)}</p>
-<fieldset id="manuel" class="manual" disabled hidden><legend>${fr ? "Deux prix à la main" : "Two prices by hand"}</legend>
-${field("prix-depart", fr ? "Prix au départ" : "Starting price", "", "€/L")}${field("prix-destination", fr ? "Prix à destination" : "Destination price", "", "€/L")}</fieldset>
 <div id="totems" class="totems">${view.totems(m)}</div>
 <div class="sign"><p id="verdict" tabindex="-1" data-tone="${view.verdict(m)!.tone}">${view.sign(m)}</p></div>
 <div id="calcul" class="sums">${view.sums(m)}</div>
@@ -107,6 +105,8 @@ ${field("km", fr ? "Kilomètres en plus, aller-retour" : "Extra kilometres, roun
 ${field("litres", fr ? "Litres" : "Litres", "40", "L")}
 ${field("cout", fr ? "Coût au kilomètre (hypothèse à ajuster)" : "Cost per kilometre (assumption, adjust it)", fr ? "0,20" : "0.20", "€/km")}
 </div></fieldset></form>
+<fieldset id="manuel" class="manual" disabled hidden><legend>${fr ? "Deux prix à la main" : "Two prices by hand"}</legend>
+${field("prix-depart", fr ? "Prix au départ" : "Starting price", "", "€/L")}${field("prix-destination", fr ? "Prix à destination" : "Destination price", "", "€/L")}</fieldset>
 <div class="actions"><a id="changer" class="button" href="#choisir">${fr ? "Changer de station" : "Change station"}</a>
 <button id="copier" type="button" class="button quiet" hidden>${fr ? "Copier le lien" : "Copy link"}</button></div>
 <p id="lien-etat" class="hint" role="status"></p><input id="lien" class="copy" readonly hidden aria-label="${fr ? "Lien à copier" : "Link to copy"}">
@@ -183,7 +183,7 @@ export function method(lang: Lang, stations: Station[], now: string): string {
 <ul><li>les stations fermées, en rupture ou qui ne vendent pas ce carburant ;</li><li>les prix de plus de 30 jours (un avertissement apparaît dès 7 jours) ;</li>
 <li>les prix inhabituels : plus d'un tiers sous la médiane nationale, ou plus de moitié au-dessus. Ils sont montrés tels quels, sans correction ;</li><li>les stations d'autoroute, qui ne peuvent servir que de départ.</li></ul>
 <h2>Les données</h2>
-<p>Les prix sont déclarés par les stations et publiés par la DGCCRF dans <a href="${feed}">deux fichiers ouverts</a>, sous Licence Ouverte v2.0. Le site les vérifie chaque heure et le signale après deux heures sans succès. Prix et ruptures viennent du flux instantané, fermetures du flux quotidien. Toutes les heures sont celles de Paris.</p>
+<p>Les prix sont déclarés par les stations et publiés par la DGCCRF dans <a href="${feed}">deux fichiers ouverts</a>, sous Licence Ouverte v2.0. Le site les vérifie chaque heure et signale des prix non vérifiés depuis deux heures. Prix et ruptures viennent du flux instantané, fermetures du flux quotidien. Si le fichier des fermetures est indisponible, les prix continuent d'être mis à jour et le dernier fichier de fermetures reçu est gardé ; passé 48 heures, le résultat en donne la date. Toutes les heures sont celles de Paris.</p>
 <ul><li>Une fermeture compte si elle a commencé et si sa fin est postérieure à maintenant. La source ne dit pas si une fin à minuit inclut ce jour.</li>
 <li>Une rupture n'est présentée comme en cours que si elle date de 30 jours au plus. Une rupture « définitive » veut dire que le carburant n'est pas vendu.</li>
 <li>Le flux ne contient aucune station d'outre-mer.</li>
@@ -208,7 +208,7 @@ export function method(lang: Lang, stations: Station[], now: string): string {
 <ul><li>stations that are closed, out of stock or do not sell this fuel;</li><li>prices more than 30 days old (a warning appears after 7 days);</li>
 <li>unusual prices: more than a third below the national median, or more than half above it. They are shown as they are, not corrected;</li><li>motorway stations, which can only be a starting point.</li></ul>
 <h2>Data</h2>
-<p>Prices are reported by the stations and published by the DGCCRF, the French consumer protection authority, in <a href="${feed}">two open files</a> under the Open Licence v2.0. The site checks them every hour and says so after two hours without success. Prices and shortages come from the live feed, closures from the daily one. All times are Paris time.</p>
+<p>Prices are reported by the stations and published by the DGCCRF, the French consumer protection authority, in <a href="${feed}">two open files</a> under the Open Licence v2.0. The site checks them every hour and flags prices that have not been checked for two hours. Prices and shortages come from the live feed, closures from the daily one. If the closures file is unavailable, prices keep being updated and the last closures file received is kept; once it is more than 48 hours old, the result gives its date. All times are Paris time.</p>
 <ul><li>A closure counts if it has started and ends later than now. The source does not say whether an end at midnight includes that day.</li>
 <li>A shortage is shown as current only if it is 30 days old or less. A “permanent” shortage means the fuel is not sold there.</li>
 <li>The feed has no stations in the French overseas territories.</li>

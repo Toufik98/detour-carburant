@@ -1,6 +1,8 @@
 """Extrait de référence, complété, servi par un faux producteur. Horloge : 31 décembre 2026, 11:40:36 à Paris."""
 import re
 import threading
+import time
+from contextlib import suppress
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,21 +30,35 @@ class Producer:
     def __init__(self):
         self.archives = {path: importer.pack(feed(name)) for name, path in importer.FEEDS.items()}
         self.failure, self.answers, producer = None, [], self
+        # Par fichier : un code d'erreur, « coupé » sans réponse, ou « lent » au compte-gouttes.
+        self.trouble, self.modified = {}, "Thu, 31 Dec 2026 10:40:36 GMT"
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                raw = producer.archives[self.path.strip("/")]
+                raw, trouble = producer.archives[self.path.strip("/")], producer.trouble.get(self.path.strip("/"))
                 etag = f'"{importer.digest(raw)[:8]}"'
-                status = producer.failure or (304 if self.headers["If-None-Match"] == etag else 200)
+                if trouble == "coupé":
+                    return
+                if trouble == "lent":
+                    return self.trickle()
+                status = producer.failure or trouble or (304 if self.headers["If-None-Match"] == etag else 200)
                 producer.answers.append(status)
                 self.send_response(status)
                 if status == 200:
                     self.send_header("ETag", etag)
-                    self.send_header("Last-Modified", "Thu, 31 Dec 2026 10:40:36 GMT")
+                    self.send_header("Last-Modified", producer.modified)
                     self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 if status == 200:
                     self.wfile.write(raw)
+
+            def trickle(self):
+                self.send_response(200)
+                self.end_headers()
+                with suppress(OSError):
+                    for _ in range(100):
+                        self.wfile.write(b"x")
+                        time.sleep(0.05)
 
             def log_message(self, *_):
                 pass
