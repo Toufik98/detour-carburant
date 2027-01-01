@@ -42,9 +42,14 @@ a { color: inherit; text-underline-offset: .2em; }
 /* Places gardées pendant qu'un lien se charge, pour que sa réponse n'arrive pas en poussant la page. */
 [data-link] .totem { min-height: 14.3rem; }
 [data-link] #calcul:empty { min-height: 4.1rem; }
+@media (min-width: 22.5rem) {
+  /* Sans prix dans le lien, un conseil peut s'ajouter sous le calcul : une partie de sa place, pour bouger peu dans les deux cas. */
+  [data-link=current] #encart { min-height: 5rem; }
+  [data-link] #note-km:empty { min-height: 2.77rem; }
+}
 [data-link=seen] .status { min-height: 4.9rem; }
 /* La liste arrive au-dessus de ce lien : il ne se montre qu'à sa place définitive. */
-[data-link] .answer:not([data-phase=error]) ~ .choose .export { visibility: hidden; }
+[data-wait] .export { visibility: hidden; }
 .home a, .lang { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .foot { margin-top: 3rem; padding-block: 1.5rem 2.5rem; border-top: 1px solid var(--line); color: var(--soft); display: grid; gap: .5rem; }
 .foot a { display: inline-block; padding-block: .4rem; }
@@ -149,6 +154,9 @@ span.hint { margin: 0; }
 .error:not(:empty) { margin-top: .3rem; }
 .manual { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(8rem, (100% - .75rem) / 2), 1fr)); gap: .75rem; margin-block: 1.5rem 1rem; }
 .manual legend { float: left; grid-column: 1 / -1; margin: 0; }
+/* Le résultat, rappelé près des prix en cours de saisie. Sa place est tenue avant la première frappe. */
+.recall { grid-column: 1 / -1; display: flex; align-items: center; min-height: 3.2rem; padding: .45rem .8rem .25rem; border-left: .4rem solid var(--yellow); background: var(--deep); font-size: 1.15rem; font-weight: 800; line-height: 1.15; }
+.recall:empty { visibility: hidden; }
 
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.4rem; }
 .button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: .3rem 1.1rem .1rem; border: 2px solid var(--yellow); border-radius: .4rem; background: var(--yellow); color: var(--deep); font: inherit; font-weight: 800; text-decoration: none; cursor: pointer; }
@@ -229,7 +237,7 @@ h3 { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
   /* Sur une ligne large, le bouton garde sa hauteur de 2rem sans épaissir la ligne : une panne ne pousse pas la page. */
   .status .link { line-height: 1.3; padding-block: .45rem; margin-block: -.45rem; }
   [data-link] .totem { min-height: 0; }
-  /* Sans prix dans le lien, un conseil peut s'ajouter sous le calcul : la moitié de sa place, pour bouger peu dans les deux cas. */
+  [data-link=current] .totem { min-height: 15.5rem; }
   [data-link=current] #encart { min-height: 4rem; }
   .top { min-height: 4.5rem; }
   .top h1, .home { font-size: 1.6rem; }
@@ -242,6 +250,9 @@ h3 { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
   .total dd { font-size: 2.6rem; }
   .settings { grid-template-columns: 1.3fr .7fr 1fr; align-items: start; }
   .settings .field:first-child { grid-column: auto; }
+  /* Le rappel tient à côté des deux prix, à hauteur des cases. */
+  .manual { grid-template-columns: 1fr 1fr 1.6fr; }
+  .recall { grid-column: auto; align-self: start; margin-top: 1.6rem; font-size: 1.05rem; line-height: 1.1; }
   .settings label { min-height: 2.4em; display: flex; align-items: end; }
   .key { grid-template-columns: repeat(3, 1fr); gap: 1.5rem; }
   .key b { display: block; font-size: 2.2rem; line-height: 1; }
