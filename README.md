@@ -39,6 +39,7 @@ flowchart LR
 
 - **Interface** (`web/`) : TypeScript compilé par `tsc`, HTML et SVG, aucune bibliothèque dans le navigateur. `src/detour.ts` calcule, `src/view.ts` écrit le HTML, `src/app.ts` réagit.
 - **Première réponse** : `build.ts` appelle les mêmes fonctions que le navigateur pour écrire les pages. Le HTML contient donc un exemple daté, lisible sans JavaScript, que les prix actuels remplacent.
+- **Liens partagés et moteurs** : `web/share.ts` écrit les balises, les données structurées et `sitemap.xml`. `cd web && npm run apercu`, après un build, redessine les deux images d'aperçu ; à relancer si l'exemple ou son dessin change.
 - **Une seule formule, deux langages** : `web/reference/detour_cases.json` est une copie de `api/tests/detour_cases.json`, pour que `docker build web` marche sans option. `test.sh` refuse toute différence entre les deux. Après une modification : `cp api/tests/detour_cases.json web/reference/`.
 - **Vie privée** : le navigateur demande `meta`, le fichier d'un département et, pendant une recherche, la liste `places` entière. Aucune de ces requêtes ne contient le texte cherché, la station, les litres ou les kilomètres : ils restent dans la page, et après « # » dans un lien partagé.
 - **Lien partagé** : il porte les deux prix vus (`p`), l'heure du fichier (`d`, heure de Paris), la date de déclaration de chaque prix (`u`, UTC) et, s'il y a lieu, prix hors norme et fermeture (`s`). Le destinataire lit donc les mêmes dates et avertissements que l'expéditeur, même sans l'API.
