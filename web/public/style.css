@@ -154,8 +154,8 @@ span.hint { margin: 0; }
 .error:not(:empty) { margin-top: .3rem; }
 .manual { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(8rem, (100% - .75rem) / 2), 1fr)); gap: .75rem; margin-block: 1.5rem 1rem; }
 .manual legend { float: left; grid-column: 1 / -1; margin: 0; }
-/* Le résultat, rappelé près des prix en cours de saisie. Sa place est tenue avant la première frappe. */
-.recall { grid-column: 1 / -1; display: flex; align-items: center; min-height: 3.2rem; padding: .45rem .8rem .25rem; border-left: .4rem solid var(--yellow); background: var(--deep); font-size: 1.15rem; font-weight: 800; line-height: 1.15; }
+/* Le résultat, rappelé près des prix en cours de saisie. Sa place est tenue avant la première frappe ; la page s'arrête un peu après lui, jamais au ras. */
+.recall { scroll-margin-block: .5rem; grid-column: 1 / -1; display: flex; align-items: center; min-height: 3.2rem; padding: .45rem .8rem .25rem; border-left: .4rem solid var(--yellow); background: var(--deep); font-size: 1.15rem; font-weight: 800; line-height: 1.15; }
 .recall:empty { visibility: hidden; }
 
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.4rem; }
