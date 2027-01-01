@@ -1,5 +1,17 @@
 # Changements
 
+## 1.0.5
+- Fichier des fermetures en panne chez le producteur : les prix continuent d'avancer, avec les dernières fermetures reçues. Passé 48 heures, le résultat donne leur date, même si l'API tombe ensuite, tant que le calcul reste affiché.
+- API en panne : la page ne se déplace presque plus. « Deux prix à la main » est sous les réglages, et un bouton y mène depuis le haut de la page. Le résultat est rappelé à côté des deux prix pendant la saisie.
+- API en panne, changement de langue ou lien sans prix : la page ne dit plus « Aucune station moins chère à 10 km » sans le savoir. Elle demande deux prix.
+- Ouverture de l'accueil ou d'un lien sans prix : la page ne se déplace presque plus, même avec des prix en retard ou des fermetures anciennes.
+- D'un lien à l'autre : la page ne dit plus que des kilomètres saisis sont effacés quand ils venaient du lien.
+- Retour à l'accueil après un lien : la page dit que litres, coût et carburant sont revenus à leurs valeurs de départ.
+- Fichier du producteur lisible mais vidé (fermetures, ruptures, positions, communes, dates de prix absentes ou dans le futur, ou identifiants), ou qui annonce d'un coup plus de 150 % des fermetures ou des ruptures connues : il est refusé et le dernier bon reste en service. L'autre fichier continue d'avancer.
+- API : `sources`, dans `/api/v1/meta`, donne la date et l'état des prix et des fermetures.
+- Import : `--accept` prend un fichier refusé, si le producteur a vraiment changé.
+- Import : un seul à la fois, retour en arrière compris. Le second s'arrête aussitôt et le dit.
+
 ## 1.0.4
 - Liens partagés : image d'aperçu en français et en anglais, avec l'exemple daté de la page d'accueil.
 - Moteurs de recherche : plan de site et données structurées, avec la source et sa licence.

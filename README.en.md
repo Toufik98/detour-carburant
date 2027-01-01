@@ -32,4 +32,6 @@ Typeface: Overpass 4.000, SIL Open Font License 1.1.
 
 `docker compose run --rm detour-carburant-job-import python -m app.importer --restore` puts the previous snapshot back in service. `data.snapshot` in `/health` shows the change.
 
+A readable file that has lost too much (closures, shortages, positions, towns, price dates or station ids), or that suddenly lists more than 150% of the known closures or shortages, is refused: the one in service is kept, the other file moves on, and `/api/v1/meta` says `refused`. If the producer really changed, run `python -m app.importer --accept quotidien` (or `instantane`) the same way. Only one import runs at a time: a second one stops at once without changing anything.
+
 Architecture, endpoints and data rules are described in [README.md](README.md).

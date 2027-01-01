@@ -12,6 +12,7 @@ from fastapi import Path as PathParameter
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import detour
+from .importer import state
 
 STALE_AFTER = timedelta(hours=2)
 # Les fichiers changent au plus une fois par heure ; ensuite, l'ETag évite de les renvoyer.
@@ -90,11 +91,23 @@ class Findings(Model):
     percent_older_than_7_days: float
 
 
+class Source(Model):
+    checked_at: Annotated[datetime | None, Field(description="Dernière lecture réussie et acceptée, réponse 304 comprise ; null si elle est inconnue")]
+    status: Annotated[Literal["ok", "unavailable", "refused"], Field(
+        description="unavailable : en panne au dernier import ; refused : lisible, mais trop d'informations perdues. Le dernier fichier accepté reste alors servi")]
+
+
+class Sources(Model):
+    prices: Source
+    closures: Source
+
+
 class Meta(Model):
     snapshot: str
     file_time: Annotated[datetime | None, Field(description="Heure du fichier des prix chez le producteur")]
-    closures_file_time: datetime | None
-    checked_at: Annotated[datetime, Field(description="Dernière vérification réussie, réponse 304 comprise")]
+    closures_file_time: Annotated[datetime | None, Field(description="Heure du fichier des fermetures. Elle n'avance plus si ce fichier est en panne chez le producteur ; les prix, si")]
+    checked_at: Annotated[datetime, Field(description="Dernière vérification réussie des prix, réponse 304 comprise")]
+    sources: Sources
     stale: bool
     sample: Annotated[bool, Field(description="Vrai si l'application sert l'extrait de test")]
     medians: Annotated[dict[str, float], Field(description="Médiane nationale par carburant, en euros par litre")]
@@ -187,6 +200,7 @@ def meta(response: Response) -> dict:
     return {
         "snapshot": name, "stale": is_stale(data), "findings": FINDINGS,
         **{key: data[key] for key in ("file_time", "closures_file_time", "checked_at", "sample", "medians")},
+        "sources": {"prices": state(data, "instantane"), "closures": state(data, "quotidien")},
         "stations": data["counts"]["stations"], "prices": data["counts"]["prices"],
         "rules": {"radius_km": detour.RADIUS_KM, "warn_after_days": detour.WARN_AGE.days,
                   "unranked_after_days": detour.MAX_AGE.days, "stale_after_hours": STALE_AFTER.seconds // 3600},

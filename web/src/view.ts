@@ -4,7 +4,7 @@ import {
   type Result, type Row, type Station, thousandths, WARN_AGE,
 } from "./detour.ts";
 import type { Seen } from "./link.ts";
-import { capital, isZero, kilometres, type Lang, longMoment, lower, money, plain, price, reason, shortDate, shortMoment, TEXT } from "./text.ts";
+import { capital, isZero, kilometres, type Lang, longDate, longMoment, lower, money, plain, price, reason, shortDate, shortMoment, TEXT } from "./text.ts";
 
 export interface State {
   lang: Lang;
@@ -260,8 +260,10 @@ export function sign(m: Model): string {
   if (m.obstacle?.side === "link") return m.obstacle.text;
   if (m.obstacle) return (m.obstacle.side === "from" ? t.startBlocked : t.noUse)(m.obstacle.text);
   if (m.state.fixed) return t.waitPrices;
-  if (!m.state.stations.length) return t.waiting;
-  if (m.state.live && !m.state.from) return t.noStart;
+  if (!m.state.stations.length || m.state.checking) return t.waiting;
+  // Sans les prix actuels, rien n'est connu des autres stations : ne rien en dire.
+  if (!m.state.live) return t.waitPrices;
+  if (!m.state.from) return t.noStart;
   if (m.priceFrom === null) return t.noOrigin;
   return m.from?.lat === null ? t.noOriginPosition : t.noNeighbour;
 }
@@ -302,6 +304,18 @@ export function cautionNote(source: Source, m: Model): string {
   if (m.obstacle?.side === "link" && live) return `<p class="caution">${button("current", TEXT[lang].useCurrent)}</p>`;
   const text = [escape(heading(m)), caution(source, m)].filter(Boolean).join(" ");
   return text && `<p class="caution">${text}</p>`;
+}
+const OLD_CLOSURES = 48 * 3_600_000;
+/** Une station a pu fermer depuis le dernier fichier des fermetures. Ne se dit qu'avec un trajet calculé entre deux stations du fichier,
+ * même si l'API ne répond plus ensuite : le calcul resté à l'écran vient encore de ces données. */
+function oldClosures({ closuresTime }: Source, m: Model): string {
+  const { lang, live, fixed, now } = m.state;
+  if (!live || fixed?.by === "hand" || !m.result || !closuresTime || now - Date.parse(closuresTime) <= OLD_CLOSURES) return "";
+  return TEXT[lang].closures(longDate(closuresTime, lang));
+}
+export function closuresNote(source: Source, m: Model): string {
+  const text = oldClosures(source, m);
+  return text && `<p class="closures hint">${text}</p>`;
 }
 const button = (action: string, label: string) => `<button type="button" class="link" data-action="${action}">${label}</button>`;
 
@@ -378,7 +392,7 @@ export function spoken(m: Model): string {
 /** Annonce après une saisie ou un choix : la phrase, puis l'âge de chaque prix et ce qui le rend douteux. */
 export function announced(source: Source, m: Model): string {
   const { lang, fuel, now } = m.state;
-  const warning = [source.cleared ? TEXT[lang].cleared : "", heading(m), caution(source, m)].filter(Boolean);
+  const warning = [source.reset ? TEXT[lang].reset : "", source.cleared ? TEXT[lang].cleared : "", heading(m), caution(source, m)].filter(Boolean);
   if (m.obstacle) return sentences(sign(m), ...warning);
   const ages = (["from", "to"] as const).flatMap((side) => {
     const station = m[side];
@@ -387,7 +401,7 @@ export function announced(source: Source, m: Model): string {
     const parts = [updated_at ? shortMoment(updated_at, lang, now) : "", ...notes(m, side, station)].filter(Boolean);
     return [TEXT[lang].aged(role(m, side), sentences(...parts))];
   });
-  return sentences(spoken(m), ...warning, ...ages);
+  return sentences(spoken(m), ...warning, ...ages, ...[oldClosures(source, m)].filter(Boolean));
 }
 
 /** Mêmes valeurs que la route, en tableau. */
@@ -501,6 +515,8 @@ export interface Source {
   phase: Phase;
   /** Heure du fichier dont viennent les stations affichées. */
   fileTime: string | null;
+  /** Heure du fichier des fermetures. Il peut rester en panne chez le producteur alors que les prix avancent. */
+  closuresTime: string | null;
   stale: boolean;
   sample: boolean;
   /** Commune demandée, pour dire ce qui manque en cas de panne. */
@@ -509,6 +525,8 @@ export interface Source {
   notice: string | null;
   /** Des kilomètres saisis pour un autre trajet viennent d'être effacés. */
   cleared: boolean;
+  /** Le retour à l'accueil vient de remettre litres, coût et carburant à leurs valeurs de départ. */
+  reset: boolean;
 }
 
 export function status(source: Source, m: Model): string {
@@ -529,7 +547,7 @@ export function status(source: Source, m: Model): string {
     // Prix du lien trop anciens : le bouton est déjà sous le verdict.
     if (m.obstacle?.side !== "link") text += ` ${button("current", t.useCurrent)}`;
   }
-  if (source.phase === "error") text = `<strong>${fixed?.by === "link" ? "" : `${t.error(source.place && escape(source.place))} `}${t.byHand}</strong> ${button("retry", t.retry)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
-  const notice = [source.notice, source.cleared && t.cleared].filter(Boolean).join(" ");
+  if (source.phase === "error") text = `${fixed?.by === "link" ? "" : `<strong>${t.error(source.place && escape(source.place))}</strong> `}${button("retry", t.retry)} ${button("hand", t.byHand)} ${live && !fixed ? `${t.kept} ` : ""}${text}`;
+  const notice = [source.notice, source.reset && t.reset, source.cleared && t.cleared].filter(Boolean).join(" ");
   return text + (notice ? ` <span class="notice">${notice}</span>` : "");
 }

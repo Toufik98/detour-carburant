@@ -48,7 +48,7 @@ flowchart LR
 | Accès | Contenu | Cache |
 | --- | --- | --- |
 | `/health` | état, version, instantané, retard | aucun en-tête |
-| `/api/v1/meta` | heure du fichier, dernière vérification, retard, médianes, constats datés | `no-cache` |
+| `/api/v1/meta` | heure du fichier, dernière vérification, retard, date et état de chaque source, médianes, constats datés | `no-cache` |
 | `/api/v1/places` | communes et codes postaux | 5 min, puis ETag |
 | `/api/v1/departments/{dd}/stations` | heure du fichier, stations du département et voisines à 10 km | 5 min, puis ETag |
 | `/api/v1/departments/{dd}/stations.csv` | les mêmes, une ligne par carburant | 5 min, puis ETag |
@@ -83,3 +83,21 @@ La commande vérifie d'abord l'empreinte des archives gardées. L'import suivant
 ## Diagnostiquer
 
 `docker compose ps`, puis `docker compose logs`. `stale` passe à vrai deux heures après la dernière vérification réussie. L'import affiche une ligne de bilan, ou l'erreur qui l'a arrêté.
+
+Si le fichier quotidien est en panne, l'import garde celui en service et publie les prix neufs. Le journal le dit : « quotidien du producteur inutilisable », et `"quotidien": "repris"` dans le bilan. `stale` reste faux : c'est `closures_file_time`, dans `/api/v1/meta`, qui donne l'âge des fermetures. Sans bon quotidien en service, ou si l'instantané est mauvais, l'import échoue.
+
+### Un fichier refusé
+
+Un fichier lisible peut être vidé : plus de fermetures, de ruptures, de positions, de communes ou de dates de prix, ou d'autres identifiants. Il peut aussi annoncer d'un coup bien plus de fermetures ou de ruptures. L'import compare chaque fichier à celui en service, avec les seuils `KEPT` et `MAX_RISE` de `importer.py`. S'il s'en écarte trop, celui en service est gardé et l'autre fichier avance. Cela se voit :
+
+- dans le journal : « quotidien refusé (fermetures : 0 pour 60 en service, au moins 50 % attendus) » ;
+- dans le bilan et dans `/api/v1/meta` : `refused` au lieu de `ok`, avec la date du dernier fichier accepté ;
+- sur la page : prix refusés, l'avertissement de retard paraît après deux heures ; fermetures refusées, leur date paraît après 48 heures.
+
+Le fichier est redemandé à chaque import, et le refus tombe de lui-même dès que le producteur se corrige. **S'il a vraiment changé, le refus dure jusqu'à cette commande**, à lancer après avoir lu le journal et regardé le fichier :
+
+```sh
+docker compose run --rm detour-carburant-job-import python -m app.importer --accept quotidien   # ou instantane
+```
+
+Elle ne vaut que pour ce fichier et cet import ; le fichier accepté sert ensuite de référence. Les contrôles de format et de nombre restent. Un seul import à la fois : pendant un autre, la commande s'arrête aussitôt sans rien changer, et il faut la relancer.
