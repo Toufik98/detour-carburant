@@ -7,7 +7,7 @@
 - Ouverture de l'accueil ou d'un lien sans prix : la page ne se déplace presque plus, même avec des prix en retard ou des fermetures anciennes.
 - D'un lien à l'autre : la page ne dit plus que des kilomètres saisis sont effacés quand ils venaient du lien.
 - Retour à l'accueil après un lien : la page dit que litres, coût et carburant sont revenus à leurs valeurs de départ.
-- Fichier du producteur lisible mais vidé (fermetures, ruptures, positions, communes, dates de prix ou identifiants), ou qui annonce d'un coup plus de 150 % des fermetures ou des ruptures connues : il est refusé et le dernier bon reste en service. L'autre fichier continue d'avancer.
+- Fichier du producteur lisible mais vidé (fermetures, ruptures, positions, communes, dates de prix absentes ou dans le futur, ou identifiants), ou qui annonce d'un coup plus de 150 % des fermetures ou des ruptures connues : il est refusé et le dernier bon reste en service. L'autre fichier continue d'avancer.
 - API : `sources`, dans `/api/v1/meta`, donne la date et l'état des prix et des fermetures.
 - Import : `--accept` prend un fichier refusé, si le producteur a vraiment changé.
 - Import : un seul à la fois, retour en arrière compris. Le second s'arrête aussitôt et le dit.

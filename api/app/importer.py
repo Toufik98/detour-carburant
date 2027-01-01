@@ -171,22 +171,22 @@ def published(source: dict) -> str | None:
     return source["last_modified"] and parsedate_to_datetime(source["last_modified"]).astimezone(PARIS).isoformat()
 
 
-def facts(name: str, stations: list[dict]) -> dict[str, set]:
+def facts(name: str, stations: list[dict], now: datetime) -> dict[str, set]:
     """Ce que le fichier porte d'utile. Un prix, une rupture ou une fermeture sans date lisible ne compte pas."""
     stations = [pdv for pdv in stations if not pdv.get("cp", "").startswith("99")]
     found = {"identifiants": {pdv.get("id") for pdv in stations},
              "positions": {pdv.get("id") for pdv in stations if position(pdv)[0] is not None},
              "communes": {pdv.get("id") for pdv in stations if clean(pdv["ville"])},
              "prix datés": {(pdv.get("id"), node.get("nom")) for pdv in stations for node in pdv["prix"]
-                            if node.get("nom") in FUELS and moment(node.get("maj"))},
+                            if node.get("nom") in FUELS and price_time(node, now)},
              "ruptures": {(pdv.get("id"), node.get("nom"), node.get("debut")) for pdv in stations for node in pdv["rupture"] if moment(node.get("debut"))},
              "fermetures": {pdv.get("id") for pdv in stations if any(moment(node.get("debut")) for node in pdv["fermeture"])}}
     return {fact: found[fact] for fact in CHECKED[name]}
 
 
-def losses(name: str, stations: list[dict], kept: bytes) -> str:
+def losses(name: str, stations: list[dict], kept: bytes, now: datetime) -> str:
     """Ce que le nouveau fichier a perdu, ou gagné d'invraisemblable, face à celui en service, ou un texte vide."""
-    new, old, lost = facts(name, stations), facts(name, parse(kept)), []
+    new, old, lost = facts(name, stations, now), facts(name, parse(kept), now), []
     for fact, known in old.items():
         # Ruptures et fermetures se renouvellent : on compare leur nombre. Une station ou un prix doit être le même.
         counted = fact in ("ruptures", "fermetures")
@@ -198,10 +198,10 @@ def losses(name: str, stations: list[dict], kept: bytes) -> str:
     return " ; ".join(lost)
 
 
-def refused(name: str, source: dict, stations: list[dict], previous: Path, accepted: str | None) -> tuple[bytes, dict] | None:
+def refused(name: str, source: dict, stations: list[dict], previous: Path, accepted: str | None, now: datetime) -> tuple[bytes, dict] | None:
     """Archive à reprendre si le fichier reçu s'écarte trop de celui en service, sauf s'il est accepté."""
     kept = in_service(name, previous)
-    if not kept or kept[1]["sha256"] == source["sha256"] or not (lost := losses(name, stations, kept[0])):
+    if not kept or kept[1]["sha256"] == source["sha256"] or not (lost := losses(name, stations, kept[0], now)):
         return None
     if name == accepted:
         print(f"{name} accepté malgré {lost}", file=sys.stderr)
@@ -239,6 +239,12 @@ def moment(text: str | None) -> datetime | None:
     except ValueError:
         return None
     return value.replace(tzinfo=PARIS) if value.tzinfo is None and value.year >= 2000 else None
+
+
+def price_time(node: dict, now: datetime) -> datetime | None:
+    """Date d'un prix. Plus d'un jour dans le futur, elle est fausse : donc inconnue."""
+    updated = moment(node.get("maj"))
+    return updated if updated and updated <= now + timedelta(days=1) else None
 
 
 def clean(text: str) -> str:
@@ -284,14 +290,12 @@ def prices(pdv: dict, now: datetime) -> tuple[dict[str, tuple[int, datetime | No
     """Un prix par carburant, le plus récent, et le nombre de prix illisibles."""
     found, rejected = {}, 0
     for node in pdv["prix"]:
-        fuel, value, updated = node.get("nom"), node.get("valeur") or "", moment(node.get("maj"))
+        fuel, value, updated = node.get("nom"), node.get("valeur") or "", price_time(node, now)
         if fuel not in FUELS:
             continue
         if not re.fullmatch(r"[0-9](\.[0-9]{1,3})?", value) or not float(value):
             rejected += 1
             continue
-        if updated and updated > now + timedelta(days=1):
-            updated = None
         units, _, decimals = value.partition(".")
         candidate = (int(units + decimals.ljust(3, "0")), updated)
         best = found.get(fuel)
@@ -420,12 +424,12 @@ def write(folder: Path, previous: Path, now: datetime, accepted: str | None = No
     archives["quotidien"], sources["quotidien"], daily = read_daily(previous, minimum[0])
     if sources["quotidien"]["http"] != "repris":
         sources["quotidien"] |= fine
-        if kept := refused("quotidien", sources["quotidien"], daily, previous, accepted):
+        if kept := refused("quotidien", sources["quotidien"], daily, previous, accepted, now):
             archives["quotidien"], sources["quotidien"] = kept
             daily = parse(kept[0])
     # D'abord les contrôles absolus : un instantané mauvais arrête l'import, il n'est pas seulement refusé.
     stations, summary = build(snapshot, daily, now, minimum)
-    if kept := refused("instantane", sources["instantane"], snapshot, previous, accepted):
+    if kept := refused("instantane", sources["instantane"], snapshot, previous, accepted, now):
         archives["instantane"], sources["instantane"] = kept
         stations, summary = build(parse(kept[0]), daily, now, minimum)
     meta = {"file_time": published(sources["instantane"]), "closures_file_time": published(sources["quotidien"]),

@@ -264,6 +264,7 @@ EMPTIED = {
     "instantané, autres identifiants": ("instantane", OTHER_IDS, "identifiants"),
     "prix sans date": ("instantane", without(rb'maj="[^"]*"', b'maj=""'), "prix datés"),
     "un prix sur deux sans date": ("instantane", without(rb'maj="[^"]*"', b'maj=""', 2), "prix datés"),
+    "prix datés de 2031": ("instantane", without(rb'maj="20\d\d', b'maj="2031'), "prix datés"),
     "faux pic de fermetures": ("quotidien", CLOSED, "fermetures"),
     "faux pic de ruptures": ("instantane", without(rb"<rupture ([^>]*?)nom=\"[^\"]*\"([^>]*/>)", OUT), "ruptures"),
 }
